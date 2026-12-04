@@ -1013,6 +1013,31 @@ mod tests {
     }
 
     #[test]
+    fn the_face_service_switch_and_its_actions_are_root() {
+        let row = tables::source("face");
+        for id in ["on", "turnOn", "turnOff"] {
+            assert_eq!(row.action_class(id), Class::Root, "{id}");
+            assert_eq!(row.action_right(row.action_class(id)), Right::Elevated);
+        }
+        assert_eq!(row.action_class("show"), Class::ReadOnly);
+        assert_eq!(row.action_class("retry-service"), Class::ReadOnly);
+        assert_eq!(row.action_class("delete"), Class::System);
+        let caps = extract(&json!({
+            "id": "face", "sections": [{"controls": [
+                {"type": "action", "source": "face", "id": "turnOn", "elevated": true}
+            ]}]
+        }));
+        assert_eq!(caps.class, Class::Root);
+        assert_eq!(
+            refs(&caps),
+            [
+                "source:face Account/User []",
+                "source:face/turnOn Elevated/Root []"
+            ]
+        );
+    }
+
+    #[test]
     fn a_page_without_a_file_writes_the_shell_store() {
         let caps = extract(&json!({
             "id": "bar", "sections": [{"controls": [

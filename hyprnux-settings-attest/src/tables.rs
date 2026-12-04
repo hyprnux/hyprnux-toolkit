@@ -296,6 +296,9 @@ pub const SOURCES: &[SourceRow] = &[
     // itself (`manage-faces`, an administrator's password today).
     // Settings adds no rule and no helper, like the Store for `packages`,
     // so `system`; `user` once gazed lets a person manage their own face.
+    // Turning the service on and off is the exception: `turnOn` and
+    // `turnOff` run as root through the administrator helper, and the
+    // switch's own key `on` is judged like them, as avahi's are.
     // The rest only read again or open and close the sheet (a form's
     // `cancel` too, which also gives gazed's claim back).
     writer(
@@ -303,6 +306,9 @@ pub const SOURCES: &[SourceRow] = &[
         Class::User,
         Class::System,
         &[
+            ("on", Class::Root),
+            ("turnOn", Class::Root),
+            ("turnOff", Class::Root),
             ("show", Class::ReadOnly),
             ("retry-service", Class::ReadOnly),
             ("enroll-setup", Class::ReadOnly),
