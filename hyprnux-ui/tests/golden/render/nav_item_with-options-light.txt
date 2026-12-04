@@ -1,0 +1,97 @@
+# inputs sha256: fixture=b85243f3b07765bd888fa29a7dc101b4b54a50550d6cf6d8bb78d8a44fd931e8 fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of nav_item_with-options, light theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== nav_item_with(ArrowsClockwise, "Updates", active false, Some(Count(3)), cut_label) 240px wide
+room 240x100
+layout
+  0,0 240x32
+    12,0 216x32
+      12,6.5 216x19
+        12,6.5 193.41x19
+          12,7 18x18
+          38,6.5 167.41x19
+            38,6.9 55.83x18.2
+        213.41,8 14.59x16
+          213.41,8 14.59x16
+            213.41,8 14.59x16
+              217.41,10.5 6.59x11
+operations
+  text "\u{e094}" 12,7 18x18
+  text "Updates" 38,6.5 167.41x19
+  one line cut=false 38,6.5 167.41x19
+  text "3" 217.41,10.5 6.59x11
+  tab stop 0,0 240x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 213.41,8 14.59x16 fill #3370d1ff radius 8,8,8,8
+    text ["\u{e094}"] at 12,7 ink #3d3d4dff font "Phosphor" Normal size 18 min 18x18
+    text ["Updates"] at 38,6.9 ink #3d3d4dff font "DM Sans" Medium size 14 min 55.83x18.2
+    text ["3"] at 217.41,10.5 ink #ffffffff font "DM Sans" Semibold size 11 min 6.59x11
+== nav_item_with(ArrowsClockwise, "Software updates available", active true, Some(Count(12)), cut_label) 240px wide
+room 240x100
+layout
+  0,0 240x32
+    12,0 216x32
+      12,6.5 216x19
+        12,6.5 189.82x19
+          12,7 18x18
+          38,6.5 163.82x19
+            38,6.9 158.19x18.2
+        209.82,8 18.17x16
+          209.82,8 18.17x16
+            209.82,8 18.17x16
+              213.82,10.5 10.18x11
+operations
+  text "\u{e094}" 12,7 18x18
+  text "Software updates available" 38,6.5 163.82x19
+  one line cut=true 38,6.5 163.82x19
+  text "12" 213.82,10.5 10.18x11
+  tab stop 0,0 240x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 0,0 240x32 fill #3370d12e radius 12,12,12,12
+    quad 209.82,8 18.17x16 fill #3370d1ff radius 8,8,8,8
+    text ["\u{e094}"] at 12,7 ink #0f0f17ff font "Phosphor" Normal size 18 min 18x18
+    text ["Software updates avail…"] at 38,6.9 ink #0f0f17ff font "DM Sans" Medium size 14 min 158.19x18.2
+    text ["12"] at 213.82,10.5 ink #ffffffff font "DM Sans" Semibold size 11 min 10.18x11
+== nav_item_with(ArrowsClockwise, "Software updates available", active false, Some(Count(12)), cut_label) 160px wide
+room 160x100
+layout
+  0,0 160x32
+    12,0 136x32
+      12,6.5 136x19
+        12,6.5 109.82x19
+          12,7 18x18
+          38,6.5 83.82x19
+            38,6.9 79.1x18.2
+        129.82,8 18.17x16
+          129.82,8 18.17x16
+            129.82,8 18.17x16
+              133.82,10.5 10.18x11
+operations
+  text "\u{e094}" 12,7 18x18
+  text "Software updates available" 38,6.5 83.82x19
+  one line cut=true 38,6.5 83.82x19
+  text "12" 133.82,10.5 10.18x11
+  tab stop 0,0 160x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 129.82,8 18.17x16 fill #3370d1ff radius 8,8,8,8
+    text ["\u{e094}"] at 12,7 ink #3d3d4dff font "Phosphor" Normal size 18 min 18x18
+    text ["Software u…"] at 38,6.9 ink #3d3d4dff font "DM Sans" Medium size 14 min 79.1x18.2
+    text ["12"] at 133.82,10.5 ink #ffffffff font "DM Sans" Semibold size 11 min 10.18x11
+== nav_item_with(ArrowsClockwise, "Library", active false, None, cut_label) 240px wide
+room 240x100
+layout
+  0,0 240x32
+    12,0 216x32
+      12,7 72.4x18
+        12,7 18x18
+        38,9 46.4x14
+operations
+  text "\u{e094}" 12,7 18x18
+  text "Library" 38,9 46.4x14
+  tab stop 0,0 240x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e094}"] at 12,7 ink #3d3d4dff font "Phosphor" Normal size 18 min 18x18
+    text ["Library"] at 38,9 ink #3d3d4dff font "DM Sans" Medium size 14 min 46.4x14

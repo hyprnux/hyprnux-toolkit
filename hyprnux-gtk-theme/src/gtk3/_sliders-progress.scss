@@ -1,0 +1,158 @@
+// Family 5: sliders and progress bars
+//
+// 4px pill track (hover tint), accent fill, 16px white knob with a border_subtle hairline; progress bar 6px
+// pill.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `scale`,
+// `progressbar`, `levelbar`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Scales with marks use upstream's raster knob assets (an arrow pointing at the marks);
+// those keep upstream's look, only the track is ours.
+
+@use 'hx' as *;
+@use 'tokens';
+
+$_pill: 9999px;
+
+// --- Scale ---------------------------------------------------------------------------------
+scale {
+  trough#{hx-up(1)} {
+    border-radius: $_pill;
+    -gtk-outline-radius: $_pill;
+    background-color: hx(hover);
+    background-image: none;
+    border: none;
+
+    &:disabled {
+      background-color: hx-alpha(hover, 0.6);
+    }
+  }
+
+  &.horizontal trough {
+    min-height: 4px;
+  }
+  &.vertical trough {
+    min-width: 4px;
+  }
+
+  highlight#{hx-up(1)},
+  fill.highlight#{hx-up(1)} {
+    border-radius: $_pill;
+    background-color: hx(accent);
+    background-image: none;
+    border: none;
+
+    &:disabled {
+      background-color: hx-alpha(accent, 0.35);
+    }
+  }
+
+  // The buffered part (media players): a step above the track.
+  fill#{hx-up(1)} {
+    border-radius: $_pill;
+    background-color: hx-alpha(text_primary, 0.3);
+    background-image: none;
+    border: none;
+  }
+
+  // A 16px knob (14 + 2 x 1 hairline): the slider's margin pulls it over the 4px track.
+  // No shadow. The hover growth (x1.15) would move the trough in GTK3: not expressible.
+  slider#{hx-up(1)} {
+    min-width: 14px;
+    min-height: 14px;
+    margin: -6px;
+    border: 1px solid hx(border_subtle);
+    border-radius: $_pill;
+    -gtk-outline-radius: $_pill;
+    background-color: white;
+    background-image: none;
+    box-shadow: none;
+
+    &:hover {
+      background-color: white;
+    }
+    &:active {
+      background-color: white;
+      background-image: none;
+      border-color: hx(border_focus);
+    }
+    &:disabled {
+      background-color: hx-white(0.6);
+      box-shadow: none;
+    }
+    &:backdrop {
+      background-color: hx-white(0.85);
+      box-shadow: none;
+    }
+  }
+
+}
+
+// --- Progress bar ---------------------------------------------------------------------------
+progressbar {
+  &.horizontal {
+    trough,
+    progress {
+      min-height: 6px;
+    }
+  }
+  &.vertical {
+    trough,
+    progress {
+      min-width: 6px;
+    }
+  }
+
+  trough#{hx-up(1)} {
+    border-radius: $_pill;
+    background-color: hx(hover);
+    background-image: none;
+    border: none;
+  }
+
+  progress#{hx-up(1)},
+  progress.left#{hx-up(1)},
+  progress.right#{hx-up(1)},
+  progress.top#{hx-up(1)},
+  progress.bottom#{hx-up(1)} {
+    border-radius: $_pill;
+    background-color: hx(accent);
+    background-image: none;
+    border: none;
+  }
+
+  &:disabled progress {
+    background-color: hx-alpha(accent, 0.35);
+  }
+
+  // The overlay progress bar (page loading in browsers) is a flat 3px line upstream.
+  &.osd trough,
+  &.osd progress {
+    border-radius: 0;
+  }
+}
+
+// --- Level bar -------------------------------------------------------------------------------
+levelbar {
+  trough#{hx-up(1)} {
+    border-radius: $_pill;
+    background-color: hx(hover);
+  }
+
+  &.horizontal block {
+    min-height: 6px;
+  }
+  &.vertical block {
+    min-width: 6px;
+  }
+
+  &.continuous block#{hx-up(1)},
+  &.discrete block#{hx-up(1)},
+  &.discrete block:first-child#{hx-up(1)},
+  &.discrete block:last-child#{hx-up(1)} {
+    border-radius: $_pill;
+  }
+}

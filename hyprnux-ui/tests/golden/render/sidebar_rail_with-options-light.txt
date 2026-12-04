@@ -1,0 +1,140 @@
+# inputs sha256: fixture=b3e220fc4f2148edbfd692aac97f8fbd08bb777099c0ba912b65df86b4f2b12b fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of sidebar_rail_with-options, light theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== sidebar_rail_with(Gear, opted nav_item_rail_with × [(House, "Home"), (Database, "Repositories"), (LockKey, "Trousseau de connexion")], the first open, bottom icon_button(Moon), wide false fill keys)
+room 240x400
+layout
+  0,0 72x400
+    0,0 72x400
+      0,0 72x12
+        0,0 72x12
+          36,6 0x0
+      0,12 0x8
+      0,20 72x300
+        0,20 72x300
+          0,20 72x161
+            8,20 56x161
+              8,20 56x51
+                8,20 56x51
+                  8,24 56x43
+                    22,24 28x28
+                      26,28 20x20
+                    8,56 56x11
+                      20.45,56 31.1x11
+                        20.45,56 31.1x11
+              8,75 56x51
+                8,75 56x51
+                  8,79 56x43
+                    22,79 28x28
+                      26,83 20x20
+                    8,111 56x11
+                      13.13,111 45.75x11
+                        13.13,111 45.75x11
+              8,130 56x51
+                8,130 56x51
+                  8,134 56x43
+                    22,134 28x28
+                      26,138 20x20
+                    8,166 56x11
+                      12.49,166 47.03x11
+                        12.49,166 47.03x11
+      0,320 0x24
+      0,344 72x56
+        8,356 56x32
+          20,356 32x32
+            20,356 32x32
+              26,359 20x26
+operations
+  text "\u{e2c2}" 26,28 20x20
+  text "Home" 20.45,56 31.1x11
+  one line cut=false 20.45,56 31.1x11
+  tab stop 8,20 56x51
+  text "\u{e1de}" 26,83 20x20
+  text "Repositories" 13.13,111 45.75x11
+  one line cut=true 13.13,111 45.75x11
+  tab stop 8,75 56x51
+  text "\u{e2fe}" 26,138 20x20
+  text "Trousseau de connexion" 12.49,166 47.03x11
+  one line cut=true 12.49,166 47.03x11
+  tab stop 8,130 56x51
+  text "\u{e330}" 26,359 20x26
+  tab stop 20,356 32x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 8,20 56x51 fill #3370d12e radius 12,12,12,12
+    quad 20,356 32x32 fill #00000000 radius 12,12,12,12
+    text ["\u{e2c2}"] at 26,28 ink #0f0f17ff font "Phosphor" Normal size 20 min 20x20
+    text ["Home"] at 20.45,56 ink #2f68c2ff font "DM Sans" Semibold size 11 min 31.1x11
+    text ["\u{e1de}"] at 26,83 ink #3d3d4dff font "Phosphor" Normal size 20 min 20x20
+    text ["Reposit…"] at 13.13,111 ink #3d3d4dff font "DM Sans" Medium size 11 min 45.75x11
+    text ["\u{e2fe}"] at 26,138 ink #3d3d4dff font "Phosphor" Normal size 20 min 20x20
+    text ["Trousse…"] at 12.49,166 ink #3d3d4dff font "DM Sans" Medium size 11 min 47.03x11
+    text ["\u{e330}"] at 26,359 ink #80808cff font "Phosphor" Normal size 20 min 20x26
+== sidebar_rail_with(Gear, opted nav_item_rail_with × [(House, "Home"), (Database, "Repositories"), (LockKey, "Trousseau de connexion")], the first open, bottom icon_button(Moon), wide true fill keys)
+room 240x400
+layout
+  0,0 80x400
+    0,0 80x400
+      0,0 80x12
+        0,0 80x12
+          40,6 0x0
+      0,12 0x8
+      0,20 80x300
+        0,20 80x300
+          0,20 80x161
+            8,20 64x161
+              8,20 64x51
+                8,20 64x51
+                  8,24 64x43
+                    26,24 28x28
+                      30,28 20x20
+                    8,56 64x11
+                      24.45,56 31.1x11
+                        24.45,56 31.1x11
+              8,75 64x51
+                8,75 64x51
+                  8,79 64x43
+                    26,79 28x28
+                      30,83 20x20
+                    8,111 64x11
+                      12.03,111 55.95x11
+                        12.03,111 55.95x11
+              8,130 64x51
+                8,130 64x51
+                  8,134 64x43
+                    26,134 28x28
+                      30,138 20x20
+                    8,166 64x11
+                      13.42,166 53.15x11
+                        13.42,166 53.15x11
+      0,320 0x24
+      0,344 80x56
+        8,356 64x32
+          24,356 32x32
+            24,356 32x32
+              30,359 20x26
+operations
+  text "\u{e2c2}" 30,28 20x20
+  text "Home" 24.45,56 31.1x11
+  one line cut=false 24.45,56 31.1x11
+  tab stop 8,20 64x51
+  text "\u{e1de}" 30,83 20x20
+  text "Repositories" 12.03,111 55.95x11
+  one line cut=true 12.03,111 55.95x11
+  tab stop 8,75 64x51
+  text "\u{e2fe}" 30,138 20x20
+  text "Trousseau de connexion" 13.42,166 53.15x11
+  one line cut=true 13.42,166 53.15x11
+  tab stop 8,130 64x51
+  text "\u{e330}" 30,359 20x26
+  tab stop 24,356 32x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 8,20 64x51 fill #3370d12e radius 12,12,12,12
+    quad 24,356 32x32 fill #00000000 radius 12,12,12,12
+    text ["\u{e2c2}"] at 30,28 ink #0f0f17ff font "Phosphor" Normal size 20 min 20x20
+    text ["Home"] at 24.45,56 ink #2f68c2ff font "DM Sans" Semibold size 11 min 31.1x11
+    text ["\u{e1de}"] at 30,83 ink #3d3d4dff font "Phosphor" Normal size 20 min 20x20
+    text ["Repositor…"] at 12.03,111 ink #3d3d4dff font "DM Sans" Medium size 11 min 55.95x11
+    text ["\u{e2fe}"] at 30,138 ink #3d3d4dff font "Phosphor" Normal size 20 min 20x20
+    text ["Troussea…"] at 13.42,166 ink #3d3d4dff font "DM Sans" Medium size 11 min 53.15x11
+    text ["\u{e330}"] at 30,359 ink #80808cff font "Phosphor" Normal size 20 min 20x26

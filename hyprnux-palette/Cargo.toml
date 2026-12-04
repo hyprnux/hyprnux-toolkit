@@ -1,0 +1,22 @@
+[package]
+name = "hyprnux-palette"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "Material You color palette generator for Hyprnux (wallpaper or accent seed -> palette.json)"
+
+[[bin]]
+name = "hyprnux-palette"
+path = "src/main.rs"
+
+[dependencies]
+material-colors = { path = "vendor/material-colors-0.4.2", default-features = false, features = ["std"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+# `xdg`: the XDG base-directory rule every reader of `palette.json` uses
+# (`hyprnux-ui`'s `appearance::palette`), and `VARIANT_NAMES`' test.
+hyprnux-appearance = { path = "../hyprnux-appearance" }
+tempfile = "3.15"

@@ -1,0 +1,56 @@
+{
+  "$schema": "https://docs.hyprnux.org/standard/schema/manifest-v1.schema.json",
+  "schemaVersion": 1,
+  "requires": ["actions@1", "exports@1", "root@1", "scripts@1"],
+  "app": "com.example.netbox",
+  "id": "netbox",
+  "domain": "system",
+  "name": "$netbox.page.name",
+  "icon": "network",
+  "category": "System",
+  "order": 400,
+  "configFile": "~/.config/hyprnux/netbox/settings.json",
+  "actions": {
+    "hostName.apply": {
+      "label": "$netbox.hostName.apply.label",
+      "description": "$netbox.hostName.apply.description",
+      "as": "root",
+      "inputs": {
+        "label": {
+          "type": "text",
+          "pattern": "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
+          "maxLength": 63,
+          "from": { "key": "hostName" }
+        }
+      },
+      "run": {
+        "kind": "script",
+        "path": "settings-actions/set-hostname",
+        "sha256": "a675b1ef5382b0046eedb35ebfefbca391bbed2414604aff33956b70d6bfa75d",
+        "interpreter": "/usr/bin/sh",
+        "argv": ["{label}"],
+        "timeout": 30,
+        "writes": ["/etc/netbox/hostname.conf"]
+      },
+      "confirm": {
+        "title": "$netbox.hostName.apply.confirm.title",
+        "body": "$netbox.hostName.apply.confirm.body",
+        "confirmLabel": "$netbox.hostName.apply.confirm.confirmLabel"
+      },
+      "results": {
+        "0": "$netbox.hostName.apply.done",
+        "15": "$netbox.hostName.apply.badLabel"
+      }
+    }
+  },
+  "exports": { "hostName.apply": 1 },
+  "sections": [
+    {
+      "title": "$netbox.page.sections.name",
+      "controls": [
+        { "type": "text", "key": "hostName", "label": "$netbox.hostName.label", "maxLength": 63 },
+        { "type": "action", "id": "@hostName.apply", "label": "$netbox.hostName.apply.label" }
+      ]
+    }
+  ]
+}

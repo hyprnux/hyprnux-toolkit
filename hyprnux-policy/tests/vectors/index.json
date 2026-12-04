@@ -1,0 +1,1653 @@
+{
+  "schemas": {
+    "store-example": {
+      "sources.aur.enabled": "bool",
+      "sources.flatpak.enabled": "bool",
+      "sources.allowed_repos": "string_array",
+      "updates.interval_hours": "integer",
+      "updates.auto": "bool",
+      "ui.scale": "number",
+      "mirror.url": "string"
+    },
+    "deep": {
+      "a.b.c.d.e.f.g.h": "bool",
+      "a.b.c.d.e.f.list": "string_array"
+    },
+    "store": {
+      "sources.order": "string_array",
+      "sources.pacman.enabled": "bool",
+      "sources.flatpak.enabled": "bool",
+      "sources.flatpak.scope": "string",
+      "sources.appimage.enabled": "bool",
+      "sources.snap.enabled": "bool",
+      "sources.aur.enabled": "bool",
+      "sources.aur.browse": "bool",
+      "sources.aur.preferredVariant": "string",
+      "sources.aur.showBuildScript": "bool",
+      "sources.aur.confirmEachInstall": "bool",
+      "sources.apt.enabled": "bool",
+      "updates.mode": "string",
+      "updates.frequency": "string",
+      "updates.weekday": "string",
+      "updates.monthDay": "number",
+      "updates.time": "string",
+      "updates.notify": "bool",
+      "updates.includeApps": "bool",
+      "updates.onMetered": "bool",
+      "images.remote": "string"
+    }
+  },
+  "default_candidates": [
+    "/etc/hyprnux/locks.json",
+    "/usr/lib/hyprnux/locks.json"
+  ],
+  "vectors": [
+    {
+      "name": "valid nested locks",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/locks.json",
+        "locks": {
+          "sources.aur.enabled": false,
+          "sources.flatpak.enabled": true,
+          "sources.allowed_repos": [
+            "core",
+            "extra",
+            "hyprnux-core"
+          ],
+          "updates.interval_hours": 24,
+          "ui.scale": 1.5,
+          "mirror.url": "https://mirror.example.org/arch"
+        }
+      }
+    },
+    {
+      "name": "empty object locks nothing",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "text": "{}\n"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/locks.json",
+        "locks": {}
+      }
+    },
+    {
+      "name": "unknown key",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "unknown-key.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "unknown_key"
+      }
+    },
+    {
+      "name": "wrong leaf type",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "wrong-leaf-type.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_type"
+      }
+    },
+    {
+      "name": "integer key given a fraction",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "integer-with-fraction.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_type"
+      }
+    },
+    {
+      "name": "number key accepts an integer",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "number-accepts-integer.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/locks.json",
+        "locks": {
+          "ui.scale": 2
+        }
+      }
+    },
+    {
+      "name": "non-object where a branch is expected",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "non-object-branch.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "not_an_object"
+      }
+    },
+    {
+      "name": "object where a leaf is expected",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "object-where-leaf.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_type"
+      }
+    },
+    {
+      "name": "key holding a dot",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "dotted-key.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "unknown_key"
+      }
+    },
+    {
+      "name": "null leaf",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "null-leaf.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_type"
+      }
+    },
+    {
+      "name": "top level is not an object",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "top-level-array.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "not_an_object"
+      }
+    },
+    {
+      "name": "top level is a scalar",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "text": "false"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "not_an_object"
+      }
+    },
+    {
+      "name": "array of strings, empty allowed",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "string-array-ok.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/locks.json",
+        "locks": {
+          "sources.allowed_repos": [],
+          "mirror.url": ""
+        }
+      }
+    },
+    {
+      "name": "array with a non-string",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "string-array-non-string.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_type"
+      }
+    },
+    {
+      "name": "depth 8 accepted",
+      "schema": "deep",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "depth-8.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/locks.json",
+        "locks": {
+          "a.b.c.d.e.f.g.h": true
+        }
+      }
+    },
+    {
+      "name": "depth 8 with an array leaf accepted",
+      "schema": "deep",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "depth-8-array.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/locks.json",
+        "locks": {
+          "a.b.c.d.e.f.list": [
+            "x",
+            "y"
+          ]
+        }
+      }
+    },
+    {
+      "name": "depth 9 refused",
+      "schema": "deep",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "depth-9.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "too_deep"
+      }
+    },
+    {
+      "name": "duplicate key",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "duplicate-key.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "duplicate_key"
+      }
+    },
+    {
+      "name": "exactly 64 KiB accepted",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "size": 65536
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/locks.json",
+        "locks": {}
+      }
+    },
+    {
+      "name": "over 64 KiB refused",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "size": 65537
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "too_large"
+      }
+    },
+    {
+      "name": "invalid UTF-8",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "invalid-utf8.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "invalid_json"
+      }
+    },
+    {
+      "name": "invalid JSON",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "invalid-json.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "invalid_json"
+      }
+    },
+    {
+      "name": "empty file",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "text": ""
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "invalid_json"
+      }
+    },
+    {
+      "name": "trailing data",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "text": "{} {}"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "invalid_json"
+      }
+    },
+    {
+      "name": "first candidate invalid, second valid: no fall-through",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "invalid-json.json"
+        },
+        {
+          "file": "/usr/lib/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "invalid_json"
+      }
+    },
+    {
+      "name": "first candidate refused by owner bits, second valid: no fall-through",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json",
+          "mode": "0664"
+        },
+        {
+          "file": "/usr/lib/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "writable"
+      }
+    },
+    {
+      "name": "first absent, second valid",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/usr/lib/hyprnux/locks.json",
+          "from": "number-accepts-integer.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/usr/lib/hyprnux/locks.json",
+        "locks": {
+          "ui.scale": 2
+        }
+      }
+    },
+    {
+      "name": "first directory absent, second valid",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "dir": "/etc"
+        },
+        {
+          "file": "/usr/lib/hyprnux/locks.json",
+          "from": "number-accepts-integer.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/usr/lib/hyprnux/locks.json",
+        "locks": {
+          "ui.scale": 2
+        }
+      }
+    },
+    {
+      "name": "all absent",
+      "schema": "store-example",
+      "fixture": [],
+      "expect": {
+        "verdict": "none"
+      }
+    },
+    {
+      "name": "directory exists, file absent",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "dir": "/etc/hyprnux"
+        },
+        {
+          "dir": "/usr/lib/hyprnux"
+        }
+      ],
+      "expect": {
+        "verdict": "none"
+      }
+    },
+    {
+      "name": "no candidates",
+      "schema": "store-example",
+      "fixture": [],
+      "candidates": [],
+      "expect": {
+        "verdict": "none"
+      }
+    },
+    {
+      "name": "symlink leaf",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/real.json",
+          "from": "valid-nested.json"
+        },
+        {
+          "symlink": "/etc/hyprnux/locks.json",
+          "target": "real.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "symlink"
+      }
+    },
+    {
+      "name": "dangling symlink leaf is not absent",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "symlink": "/etc/hyprnux/locks.json",
+          "target": "missing.json"
+        },
+        {
+          "file": "/usr/lib/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "symlink"
+      }
+    },
+    {
+      "name": "symlinked parent directory",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/usr/lib/hyprnux-real/locks.json",
+          "from": "valid-nested.json"
+        },
+        {
+          "symlink": "/etc/hyprnux",
+          "target": "../usr/lib/hyprnux-real"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "symlink"
+      }
+    },
+    {
+      "name": "FIFO refused without blocking",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "dir": "/etc/hyprnux"
+        },
+        {
+          "fifo": "/etc/hyprnux/locks.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "not_a_regular_file"
+      }
+    },
+    {
+      "name": "directory where the file is expected",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "dir": "/etc/hyprnux/locks.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "not_a_regular_file"
+      }
+    },
+    {
+      "name": "regular file where a directory is expected",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux",
+          "text": "{}"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "not_a_directory"
+      }
+    },
+    {
+      "name": "group-writable file",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json",
+          "mode": "0664"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "writable"
+      }
+    },
+    {
+      "name": "other-writable file",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json",
+          "mode": "0646"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "writable"
+      }
+    },
+    {
+      "name": "group-writable directory",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        },
+        {
+          "dir": "/etc/hyprnux",
+          "mode": "0775"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "writable"
+      }
+    },
+    {
+      "name": "group-writable top directory",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        },
+        {
+          "dir": "/",
+          "mode": "0775"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "writable"
+      }
+    },
+    {
+      "name": "file not readable by others",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json",
+          "mode": "0640"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "permission_denied"
+      }
+    },
+    {
+      "name": "directory not searchable by others",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        },
+        {
+          "dir": "/etc/hyprnux",
+          "mode": "0750"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "permission_denied"
+      }
+    },
+    {
+      "name": "wrong owner",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        }
+      ],
+      "owner": "other",
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_owner"
+      }
+    },
+    {
+      "name": "candidate list with a relative path",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        }
+      ],
+      "candidates": [
+        "/etc/hyprnux/locks.json",
+        "etc/hyprnux/locks.json"
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "path_not_absolute"
+      }
+    },
+    {
+      "name": "candidate with ..",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        }
+      ],
+      "candidates": [
+        "/etc/hyprnux/../hyprnux/locks.json"
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "path_not_normalized"
+      }
+    },
+    {
+      "name": "candidate outside the prefixes",
+      "schema": "store-example",
+      "fixture": [
+        {
+          "file": "/var/lib/hyprnux/locks.json",
+          "from": "valid-nested.json"
+        }
+      ],
+      "candidates": [
+        "/var/lib/hyprnux/locks.json"
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "path_outside_prefixes"
+      }
+    },
+    {
+      "name": "validate '/etc/hyprnux/store-locks.json'",
+      "validate": "/etc/hyprnux/store-locks.json",
+      "expect": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "name": "validate '/usr/lib/hyprnux/store-locks.json'",
+      "validate": "/usr/lib/hyprnux/store-locks.json",
+      "expect": {
+        "verdict": "ok"
+      }
+    },
+    {
+      "name": "validate 'etc/hyprnux/store-locks.json'",
+      "validate": "etc/hyprnux/store-locks.json",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_not_absolute"
+      }
+    },
+    {
+      "name": "validate ''",
+      "validate": "",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_not_absolute"
+      }
+    },
+    {
+      "name": "validate '/etc/../etc/hyprnux/store-locks.json'",
+      "validate": "/etc/../etc/hyprnux/store-locks.json",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_not_normalized"
+      }
+    },
+    {
+      "name": "validate '/etc/./hyprnux/x.json'",
+      "validate": "/etc/./hyprnux/x.json",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_not_normalized"
+      }
+    },
+    {
+      "name": "validate '/etc//hyprnux/x.json'",
+      "validate": "/etc//hyprnux/x.json",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_not_normalized"
+      }
+    },
+    {
+      "name": "validate '/etc/hyprnux/'",
+      "validate": "/etc/hyprnux/",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_not_normalized"
+      }
+    },
+    {
+      "name": "validate '/'",
+      "validate": "/",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_not_normalized"
+      }
+    },
+    {
+      "name": "validate '/etcetera/x'",
+      "validate": "/etcetera/x",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_outside_prefixes"
+      }
+    },
+    {
+      "name": "validate '/usr/libexec/x'",
+      "validate": "/usr/libexec/x",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_outside_prefixes"
+      }
+    },
+    {
+      "name": "validate '/etc'",
+      "validate": "/etc",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_outside_prefixes"
+      }
+    },
+    {
+      "name": "validate '/usr/lib'",
+      "validate": "/usr/lib",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_outside_prefixes"
+      }
+    },
+    {
+      "name": "validate '/var/lib/hyprnux/x.json'",
+      "validate": "/var/lib/hyprnux/x.json",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_outside_prefixes"
+      }
+    },
+    {
+      "name": "validate '/home/user/.config/hyprnux/x.json'",
+      "validate": "/home/user/.config/hyprnux/x.json",
+      "expect": {
+        "verdict": "err",
+        "kind": "path_outside_prefixes"
+      }
+    },
+    {
+      "name": "store: Enterprise policy locks AUR and Snap off",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-enterprise.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {
+          "sources.aur.enabled": false,
+          "sources.snap.enabled": false
+        }
+      },
+      "note": "From the store's store-locks.json policy. Enterprise edition: two locks."
+    },
+    {
+      "name": "store: empty object locks nothing but is not absent",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "text": "{}\n"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {}
+      },
+      "note": "From the store's store-locks.json policy. Empty object is a present policy with zero locks (Ok(Some)), not None."
+    },
+    {
+      "name": "store: empty branches lock nothing",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-empty-branches.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {}
+      },
+      "note": "From the store's store-locks.json policy. Branch objects with no leaves are valid and lock nothing."
+    },
+    {
+      "name": "store: Pro-like policy",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-pro.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {
+          "updates.onMetered": false,
+          "images.remote": "off"
+        }
+      },
+      "note": "From the store's store-locks.json policy. Pro edition: onMetered false, images.remote off."
+    },
+    {
+      "name": "store: sources.order string array accepted",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-order-ok.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {
+          "sources.order": [
+            "pacman",
+            "flatpak",
+            "aur"
+          ]
+        }
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: flatpak scope is a plain string",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-flatpak-scope.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {
+          "sources.flatpak.enabled": true,
+          "sources.flatpak.scope": "system"
+        }
+      },
+      "note": "From the store's store-locks.json policy. The crate checks the type only, not user/system."
+    },
+    {
+      "name": "store: every schema key locked at once",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-all-keys.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {
+          "sources.order": [
+            "pacman",
+            "flatpak"
+          ],
+          "sources.pacman.enabled": true,
+          "sources.flatpak.enabled": false,
+          "sources.flatpak.scope": "user",
+          "sources.appimage.enabled": false,
+          "sources.snap.enabled": false,
+          "sources.aur.enabled": false,
+          "sources.aur.browse": false,
+          "sources.aur.preferredVariant": "build",
+          "sources.aur.showBuildScript": true,
+          "sources.aur.confirmEachInstall": false,
+          "sources.apt.enabled": false,
+          "updates.mode": "notify",
+          "updates.frequency": "weekly",
+          "updates.weekday": "sat",
+          "updates.monthDay": 15,
+          "updates.time": "06:30",
+          "updates.notify": false,
+          "updates.includeApps": true,
+          "updates.onMetered": false,
+          "images.remote": "off"
+        }
+      },
+      "note": "From the store's store-locks.json policy. Covers all 20 schema keys."
+    },
+    {
+      "name": "store: unknown key sources.aur.autoBuild",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-unknown-key.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "unknown_key"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: string where a bool is expected",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-wrong-type-string-bool.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_type"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: object where a leaf is expected",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-branch-object-not-leaf.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_type"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: non-object where a branch is expected",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-branch-not-object.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "not_an_object"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: sources.order holds a number",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-order-with-number.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_type"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: trailing comma",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-trailing-comma.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "invalid_json"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: top level is an array",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-top-level-array.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "not_an_object"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: exactly 64 KiB accepted",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "size": 65536
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {}
+      },
+      "note": "From the store's store-locks.json policy. Generated: {} padded with spaces."
+    },
+    {
+      "name": "store: over 64 KiB refused",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "size": 65537
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "too_large"
+      },
+      "note": "From the store's store-locks.json policy. Generated: {} padded with spaces."
+    },
+    {
+      "name": "store: depth 9 of objects is too_deep, before the schema",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-depth-9-objects.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "too_deep"
+      },
+      "note": "From the store's store-locks.json policy. Parsing runs before the schema, so the unknown nested keys are never reached."
+    },
+    {
+      "name": "store: depth 9 of arrays is too_deep",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-depth-9-arrays.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "too_deep"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: depth 8 of arrays passes the depth check, then wrong_type",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-depth-8-arrays.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_type"
+      },
+      "note": "From the store's store-locks.json policy. Boundary: depth 8 is allowed; the nested array is not a string_array."
+    },
+    {
+      "name": "store: /etc invalid and /usr/lib valid is a refusal",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-unknown-key.json"
+        },
+        {
+          "file": "/usr/lib/hyprnux/store-locks.json",
+          "from": "store-enterprise.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "unknown_key"
+      },
+      "note": "From the store's store-locks.json policy. No fall-through from an invalid /etc file."
+    },
+    {
+      "name": "store: /etc bad JSON and /usr/lib valid is a refusal",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-trailing-comma.json"
+        },
+        {
+          "file": "/usr/lib/hyprnux/store-locks.json",
+          "from": "store-enterprise.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "invalid_json"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: /etc absent, /usr/lib valid gives the /usr/lib locks",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/usr/lib/hyprnux/store-locks.json",
+          "from": "store-enterprise.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/usr/lib/hyprnux/store-locks.json",
+        "locks": {
+          "sources.aur.enabled": false,
+          "sources.snap.enabled": false
+        }
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: /etc present wins whole, no merge with /usr/lib",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-aur-only.json"
+        },
+        {
+          "file": "/usr/lib/hyprnux/store-locks.json",
+          "from": "store-snap-only.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {
+          "sources.aur.enabled": false
+        }
+      },
+      "note": "From the store's store-locks.json policy. The snap lock from /usr/lib is NOT merged in."
+    },
+    {
+      "name": "store: /etc empty object still shadows /usr/lib",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "text": "{}\n"
+        },
+        {
+          "file": "/usr/lib/hyprnux/store-locks.json",
+          "from": "store-enterprise.json"
+        }
+      ],
+      "expect": {
+        "verdict": "ok",
+        "source": "/etc/hyprnux/store-locks.json",
+        "locks": {}
+      },
+      "note": "From the store's store-locks.json policy. An empty /etc policy wins whole: nothing is locked even though /usr/lib locks two."
+    },
+    {
+      "name": "store: both absent gives None",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [],
+      "expect": {
+        "verdict": "none"
+      },
+      "note": "From the store's store-locks.json policy. No policy, nothing locked."
+    },
+    {
+      "name": "store: directories present, files absent gives None",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "dir": "/etc/hyprnux"
+        },
+        {
+          "dir": "/usr/lib/hyprnux"
+        }
+      ],
+      "expect": {
+        "verdict": "none"
+      },
+      "note": "From the store's store-locks.json policy. Absent files with their folders present."
+    },
+    {
+      "name": "store: group-writable file (0664)",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-enterprise.json",
+          "mode": "0664"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "writable"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: world-writable file (0666)",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-enterprise.json",
+          "mode": "0666"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "writable"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: 0600 file is not world-readable",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-enterprise.json",
+          "mode": "0600"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "permission_denied"
+      },
+      "note": "From the store's store-locks.json policy. Readable only by the owner: a user and root would disagree, so refused."
+    },
+    {
+      "name": "store: 0640 file is not world-readable",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-enterprise.json",
+          "mode": "0640"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "permission_denied"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: file owned by a non-root uid",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-enterprise.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "wrong_owner"
+      },
+      "note": "From the store's store-locks.json policy. Simulated: the test trusts a uid other than the fixture owner. Fails on the first component (the root dir), not on the file.",
+      "owner": "other"
+    },
+    {
+      "name": "store: group-writable /etc/hyprnux folder",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-enterprise.json"
+        },
+        {
+          "dir": "/etc/hyprnux",
+          "mode": "0775"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "writable"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: /etc/hyprnux not traversable by others (0750)",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-enterprise.json"
+        },
+        {
+          "dir": "/etc/hyprnux",
+          "mode": "0750"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "permission_denied"
+      },
+      "note": "From the store's store-locks.json policy. "
+    },
+    {
+      "name": "store: /etc file refused by mode and valid /usr/lib is a refusal",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/store-locks.json",
+          "from": "store-enterprise.json",
+          "mode": "0664"
+        },
+        {
+          "file": "/usr/lib/hyprnux/store-locks.json",
+          "from": "store-enterprise.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "writable"
+      },
+      "note": "From the store's store-locks.json policy. Mode problems never fall through either."
+    },
+    {
+      "name": "store: symlinked /etc file is refused",
+      "schema": "store",
+      "candidates": [
+        "/etc/hyprnux/store-locks.json",
+        "/usr/lib/hyprnux/store-locks.json"
+      ],
+      "fixture": [
+        {
+          "file": "/etc/hyprnux/real.json",
+          "from": "store-enterprise.json"
+        },
+        {
+          "symlink": "/etc/hyprnux/store-locks.json",
+          "target": "real.json"
+        }
+      ],
+      "expect": {
+        "verdict": "err",
+        "kind": "symlink"
+      },
+      "note": "From the store's store-locks.json policy. "
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+// Runtime-overridable Hyprnux values, and adw-gtk3's named colors mapped onto them.
+//
+// 1. Every value of `values/defaults.json` becomes a default
+//    `@define-color hx_<mode>_<key>` (the mode being the variant compiled). The
+//    generated `gtk-3.0/hyprnux.css` redefines them; GTK3 resolves a named color
+//    through the whole provider cascade and the highest-priority definition wins, so
+//    the user-level file beats the theme. Verified with a CssProvider, see README.
+// 2. adw-gtk3's own named colors (the ones apps and every upstream partial use) point
+//    at them. Upstream defines them in `_defaults.scss`; a later `@define-color` of
+//    the same name in the same stylesheet replaces it, so this partial must be
+//    `@use`d after upstream's colors (see `_theme.scss`).
+//
+// Translucent tiers are on purpose (docs/third-party-theming.md,
+// "How are surfaces layered?"): the window, header bar and content views are
+// glass tints, popovers are opaque.
+
+@use 'sass:map';
+@use 'settings';
+@use 'tokens';
+@use 'hx' as *;
+
+$_mode: settings.$variant;
+
+@each $key, $color in map.get(tokens.$defaults, $_mode) {
+  @if $key != accent_glyph_fill {
+    @define-color hx_#{$_mode}_#{$key} #{$color};
+  }
+}
+
+// accentGlyphFill (checked check boxes, switch-on) is newer than the first values
+// generator: a values file written without it must still work, so the default follows
+// whatever accent_strong resolves to instead of freezing the built-in color.
+@define-color hx_#{$_mode}_accent_glyph_fill #{hx(accent_strong)};
+
+// Accent and status colors. `*_fg_color` is the text on the matching `*_bg_color`.
+@define-color accent_bg_color #{hx(accent_strong)};
+@define-color accent_fg_color #{hx(on_accent)};
+@define-color accent_color #{hx(accent)};
+@define-color destructive_bg_color #{hx(danger)};
+@define-color destructive_fg_color #{hx(on_accent)};
+@define-color destructive_color #{hx(danger)};
+@define-color success_bg_color #{hx(success)};
+@define-color success_fg_color #{hx(on_accent)};
+@define-color success_color #{hx(success)};
+@define-color warning_bg_color #{hx(warning)};
+@define-color warning_color #{hx(warning)};
+@define-color error_bg_color #{hx(danger)};
+@define-color error_fg_color #{hx(on_accent)};
+@define-color error_color #{hx(danger)};
+
+// Surfaces, by tier.
+@define-color window_bg_color #{hx(surface_base)};
+@define-color window_fg_color #{hx(text_primary)};
+@define-color view_bg_color #{hx(surface_regular)};
+@define-color view_fg_color #{hx(text_primary)};
+@define-color headerbar_bg_color #{hx(surface_thin)};
+@define-color headerbar_fg_color #{hx(text_primary)};
+@define-color sidebar_bg_color #{hx(surface_thin)};
+@define-color sidebar_fg_color #{hx(text_primary)};
+@define-color card_bg_color #{hx(surface_regular)};
+@define-color card_fg_color #{hx(text_primary)};
+@define-color dialog_bg_color #{hx(surface_thick)};
+@define-color dialog_fg_color #{hx(text_primary)};
+@define-color popover_bg_color #{hx(surface_popup)};
+@define-color popover_fg_color #{hx(text_primary)};
+@define-color thumbnail_bg_color #{hx(surface_regular)};
+@define-color thumbnail_fg_color #{hx(text_primary)};
+
+// Upstream derives the edges of the chrome from these (header bar underline, sidebar
+// separator, card and popover edges, backdrop fills). Point them at the tokens so
+// every edge is `border_subtle` and no opaque fill leaks into the glass tiers.
+@define-color headerbar_border_color #{hx(border_subtle)};
+@define-color headerbar_backdrop_color #{hx(surface_thin)};
+@define-color headerbar_shade_color #{hx(border_subtle)};
+@define-color headerbar_darker_shade_color #{hx(border_subtle)};
+@define-color sidebar_backdrop_color #{hx(surface_thin)};
+@define-color sidebar_border_color #{hx(border_subtle)};
+@define-color sidebar_shade_color #{hx(border_subtle)};
+@define-color card_shade_color #{hx(border_subtle)};
+@define-color popover_shade_color #{hx(border_subtle)};
+@define-color shade_color #{hx(border_subtle)};
+@define-color scrollbar_outline_color transparent;

@@ -1,0 +1,220 @@
+// Family 2: text entries, spin boxes, search fields
+//
+// Height 32, radius medium, Thick-tier fill, 1px border_subtle -> border_emphasis on
+// hover -> 2px border_focus inside the frame on focus (no outer ring). Spin buttons are inline minus/plus inside the same frame.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `entry`,
+// `spinbutton`, `searchentry`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// GTK3 `min-height` is the content box: 30 + 2 x 1 border = 32. Spin buttons are
+// entries in upstream (`@extend %entry`), so one rule set covers both; the header bar
+// has its own upstream rules for entries (`headerbar entry`), matched below.
+// `hx-up(n)` raises specificity above upstream's chained selectors (see `_hx.scss`).
+
+@use 'hx' as *;
+@use 'tokens';
+
+$_r: tokens.$radius-medium;
+// The focus ring sits 2px outside the control (`_focus-motion.scss`), so it follows a
+// radius 2px larger.
+$_ring-r: $_r + 2px;
+
+@mixin _entry {
+  color: hx(text_primary);
+  background-color: hx(surface_thick);
+  background-image: none;
+  border-color: hx(border_subtle);
+  border-radius: $_r;
+  -gtk-outline-radius: $_ring-r;
+  box-shadow: none;
+  caret-color: hx(text_primary);
+
+  &:hover {
+    border-color: hx(border_emphasis);
+  }
+  // hyprnux-ui: the border swaps to border_focus and grows to 2px inside the same box.
+  // GTK3 never paints `outline` on entries, so 1px border + 1px inset shadow.
+  &:focus {
+    background-color: hx(surface_thick);
+    border-color: hx(border_focus);
+    box-shadow: inset 0 0 0 1px hx(border_focus);
+  }
+  &:backdrop {
+    color: hx(text_secondary);
+    background-color: hx(surface_thick);
+    border-color: hx(border_subtle);
+  }
+  &:disabled {
+    color: hx(text_disabled);
+    background-color: hx-alpha(surface_thick, 0.6);
+    border-color: hx(border_subtle);
+    box-shadow: none;
+  }
+  &:disabled:backdrop {
+    color: hx(text_disabled);
+  }
+
+  selection,
+  selection:focus {
+    background-color: hx-alpha(accent, 0.3);
+    color: hx(text_primary);
+  }
+
+  // Icons inside the field (search glass, clear button, password reveal).
+  image {
+    color: hx(text_secondary);
+    &:hover {
+      color: hx(text_primary);
+    }
+    &:active {
+      color: hx(accent);
+    }
+  }
+
+  // Validation: danger edge at every state (also inside on focus), fill 10% danger.
+  &.error,
+  &.error:hover {
+    border-color: hx(danger);
+    background-color: hx-mix(surface_thick, hx(danger), 90%);
+  }
+  &.error:focus {
+    border-color: hx(danger);
+    box-shadow: inset 0 0 0 1px hx(danger);
+  }
+  &.warning {
+    border-color: hx(warning);
+  }
+}
+
+entry#{hx-up(2)},
+spinbutton:not(.vertical)#{hx-up(2)} {
+  @include _entry;
+}
+
+entry {
+  min-height: 30px;
+  // 7 + 1 border = 8px text inset
+  padding: 0 7px;
+  border-radius: $_r;
+
+  &.flat,
+  &.flat:focus,
+  &.flat:backdrop,
+  &.flat:disabled {
+    min-height: 0;
+    padding: 2px;
+    background-color: transparent;
+    border-color: transparent;
+    border-radius: 0;
+  }
+}
+
+// The spin button frame is the entry; its inner entry and the -/+ buttons sit inside it.
+// Spin box (hyprnux-ui number_input_inline): one Thick frame, radius large, an edge
+// halfway between border_subtle and border_emphasis that does not swap on hover; only
+// the 2px focus edge appears. GTK3's order is entry, -, + and cannot become -, value, +.
+$_spin-edge: hx-mix(border_subtle, hx(border_emphasis), 50%);
+$_spin-r: tokens.$radius-large;
+$_spin-ring-r: $_spin-r + 2px;
+
+spinbutton:not(.vertical)#{hx-up(3)} {
+  border-color: $_spin-edge;
+  border-radius: $_spin-r;
+  -gtk-outline-radius: $_spin-ring-r;
+
+  &:hover,
+  &:backdrop {
+    border-color: $_spin-edge;
+  }
+  &:focus {
+    border-color: hx(border_focus);
+  }
+  &:disabled {
+    border-color: $_spin-edge;
+  }
+}
+
+spinbutton:not(.vertical) {
+  min-height: 30px;
+  padding: 0;
+  border-radius: $_spin-r;
+
+  // The inner entry is not a field of its own: no fill, edge or focus ring (the frame has
+  // them).
+  entry#{hx-up(3)},
+  entry#{hx-up(3)}:focus,
+  entry#{hx-up(3)}:disabled,
+  entry#{hx-up(3)}:backdrop {
+    min-height: 0;
+    padding: 0 12px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  button#{hx-up(4)} {
+    min-width: 32px;
+    min-height: 30px;
+    margin: 0;
+    padding: 0;
+    color: hx(text_primary);
+    background-color: transparent;
+    background-image: none;
+    // A hairline on the leading side of both buttons.
+    border-style: none none none solid;
+    border-color: hx(border_subtle);
+    border-radius: 0;
+    box-shadow: none;
+
+    &:hover {
+      color: hx(text_primary);
+      background-color: hx(hover);
+    }
+    &:active {
+      background-color: hx(pressed);
+    }
+    &:disabled {
+      color: hx(text_disabled);
+      background-color: transparent;
+    }
+
+    &:dir(ltr):last-child {
+      border-radius: 0 $_spin-r $_spin-r 0;
+      -gtk-outline-radius: 0 $_spin-ring-r $_spin-ring-r 0;
+    }
+    &:dir(rtl):first-child {
+      border-radius: $_spin-r 0 0 $_spin-r;
+      -gtk-outline-radius: $_spin-ring-r 0 0 $_spin-ring-r;
+    }
+  }
+}
+
+// Vertical spin buttons are a linked column: the ends follow the radius.
+spinbutton.vertical button.up {
+  border-radius: $_r $_r 0 0;
+}
+spinbutton.vertical button.down {
+  border-radius: 0 0 $_r $_r;
+}
+
+// The header bar has its own entry rules upstream (`@include button(normal, ...)`): the
+// same look, on the bar's height (40 - 2 x 4 margin = 32).
+headerbar {
+  entry#{hx-up(2)},
+  spinbutton:not(.vertical)#{hx-up(2)} {
+    @include _entry;
+    margin-top: 4px;
+    margin-bottom: 4px;
+  }
+}
+
+// Cell editors keep their square, borderless upstream look: a rounded field inside a
+// row would poke out of it.
+treeview entry {
+  border-radius: 0;
+}

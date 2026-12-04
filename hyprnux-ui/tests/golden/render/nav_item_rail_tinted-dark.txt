@@ -1,0 +1,31 @@
+# inputs sha256: fixture=405409c657678c22e2d21942a74009d735a528d1489496650caa44cca45c7f06 fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of nav_item_rail_tinted, dark theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== nav_item_rail_tinted(Code, #2f80ed, "Développement", active false)
+room 72x200
+layout
+  0,0 56x44
+    0,0 56x44
+      14,8 28x28
+        18,12 20x20
+operations
+  text "\u{e1bc}" 18,12 20x20
+  tab stop 0,0 56x44
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 14,8 28x28 fill #2b70cfff radius 8,8,8,8
+    text ["\u{e1bc}"] at 18,12 ink #ffffffff font "Phosphor" Normal size 20 min 20x20
+== nav_item_rail_tinted(Code, #2f80ed, "Développement", active true)
+room 72x200
+layout
+  0,0 56x44
+    0,0 56x44
+      14,8 28x28
+        18,12 20x20
+operations
+  text "\u{e1bc}" 18,12 20x20
+  tab stop 0,0 56x44
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 0,0 56x44 fill #1f57c72e radius 12,12,12,12
+    quad 14,8 28x28 fill #2b70cfff radius 8,8,8,8
+    text ["\u{e1bc}"] at 18,12 ink #ffffffff font "Phosphor" Normal size 20 min 20x20

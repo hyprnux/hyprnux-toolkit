@@ -1,0 +1,135 @@
+// Focus ring and motion (all families)
+//
+// Keyboard focus = 2px ring in border_focus, offset 2px, following the control radius
+// (`outline`). 150 ms ease-out transitions on background, color and box-shadow, none
+// under reduce motion.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `*:focus`,
+// `:focus-visible`, transitions.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Ring: GTK3 paints `outline` outside the border box when the offset is positive (it is
+// the same mechanism upstream uses for scale troughs), and only when the widget renders
+// its focus, so the rule is safe on the whole control. Widgets that do not render a focus
+// (entries, spin buttons, switches) get a box-shadow ring instead. Every family sets its own
+// `-gtk-outline-radius` (radius + 2px, the ring is 2px away); this file only sets the ring
+// itself. Controls that a scroller clips (list rows) keep the ring inside, in
+// `_lists-selection.scss`.
+//
+// Motion: GTK3 turns transitions off itself when `gtk-enable-animations` is false, which
+// is what "reduce motion" sets, so there is no CSS for it.
+
+@use 'hx' as *;
+@use 'tokens';
+
+$_dur: 150ms;
+$_ease: ease-out;
+
+// Idle: a ring of width 0, so the width, offset and color can animate on focus.
+@mixin _ring-idle {
+  outline-style: solid;
+  outline-width: 0;
+  outline-color: transparent;
+  outline-offset: 2px;
+}
+
+@mixin _ring {
+  outline-color: hx(border_focus);
+  outline-width: 2px;
+  outline-offset: 2px;
+}
+
+button#{hx-up(1)},
+checkbutton#{hx-up(1)},
+radiobutton#{hx-up(1)},
+notebook > header > tabs > tab#{hx-up(1)},
+stackswitcher > button#{hx-up(1)},
+scale trough#{hx-up(1)} {
+  @include _ring-idle;
+}
+
+button#{hx-up(1)}:focus,
+checkbutton#{hx-up(1)}:focus,
+radiobutton#{hx-up(1)}:focus,
+notebook > header > tabs > tab#{hx-up(1)}:focus,
+stackswitcher > button#{hx-up(1)}:focus,
+scale#{hx-up(1)}:focus trough {
+  @include _ring;
+}
+
+// The button family's own rules out-weigh a bare `:focus`: repeat the ring where they
+// set an outline.
+button#{hx-up(7)}:focus,
+button.flat#{hx-up(7)}:focus,
+button.suggested-action#{hx-up(7)}:focus,
+button.destructive-action#{hx-up(7)}:focus {
+  @include _ring;
+}
+
+// Check buttons and switches ring around the whole control, label included.
+checkbutton:focus,
+radiobutton:focus {
+  // radius small + 4, like hyprnux-ui's row ring
+  -gtk-outline-radius: 12px;
+}
+
+// Entries, spin buttons and switches do not paint `outline` in GTK3 (the switch paints
+// a dashed circle on its knob): their ring is a box-shadow (entries: `_entries.scss`).
+switch:focus {
+  box-shadow: 0 0 0 2px hx(border_focus);
+}
+switch slider {
+  outline-style: none;
+}
+scale:focus trough {
+  -gtk-outline-radius: 9999px;
+}
+
+// Anything else that draws a focus (tree and text views, expanders...) keeps upstream's
+// dashed hint, in the focus color.
+* {
+  outline-color: hx-alpha(border_focus, 0.7);
+}
+
+// --- Motion ------------------------------------------------------------------------------------
+// Background, color and box-shadow (plus the border and ring so they do not snap).
+@mixin _motion {
+  transition-property: background, background-color, color, box-shadow, border-color, outline-color, outline-width, outline-offset;
+  transition-duration: $_dur;
+  transition-timing-function: $_ease;
+}
+
+button,
+entry,
+spinbutton,
+combobox arrow,
+check,
+radio,
+switch,
+switch slider,
+scale trough,
+scale highlight,
+scale slider,
+progressbar progress,
+levelbar block,
+row,
+tab,
+menuitem,
+modelbutton,
+notebook > header > tabs > tab,
+stackswitcher > button,
+treeview header button,
+scrollbar slider {
+  @include _motion;
+}
+
+// Upstream turns the transition off for flat buttons and hovered rows on purpose (the
+// fade-out of a bordered neighbour would clash in a linked group); flat buttons here have
+// no border, so they fade like the rest.
+button.flat,
+button.flat:hover,
+row:hover {
+  @include _motion;
+}

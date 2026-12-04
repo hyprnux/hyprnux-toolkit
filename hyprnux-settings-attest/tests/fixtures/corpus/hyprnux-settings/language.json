@@ -1,0 +1,128 @@
+{
+  "id": "language",
+  "name": "$settings.language.name",
+  "icon": "translate",
+  "category": "System",
+  "order": 103,
+  "sections": [
+    {
+      "title": "$settings.language.section.account",
+      "controls": [
+        {
+          "type": "dropdown",
+          "key": "i18n.accountLanguage",
+          "label": "$settings.language.language.label",
+          "description": "$settings.language.language.description",
+          "optionsFrom": { "source": "locale", "key": "languages" },
+          "options": [
+            {
+              "label": "$settings.language.language.auto",
+              "value": "auto",
+              "pinned": true,
+              "nameFrom": { "source": "locale", "key": "baseline.languageName" }
+            }
+          ]
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.language.language.noCatalog",
+          "condition": { "source": "locale", "key": "account.languageHasCatalog", "eq": false }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.language.language.overridden",
+          "nameFrom": { "source": "locale", "key": "app.overrideNameInSentence" },
+          "condition": { "source": "locale", "key": "app.overridden", "eq": true }
+        },
+        {
+          "type": "dropdown",
+          "key": "i18n.region",
+          "label": "$settings.language.region.label",
+          "description": "$settings.language.region.description",
+          "info": "$settings.language.region.info",
+          "optionsFrom": { "source": "locale", "key": "regions" },
+          "options": [
+            {
+              "label": "$settings.language.region.auto",
+              "value": "auto",
+              "pinned": true,
+              "nameFrom": { "source": "locale", "key": "baseline.regionName" }
+            }
+          ]
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.language.region.notInstalled",
+          "condition": { "source": "locale", "key": "account.regionInstalled", "eq": false }
+        },
+        {
+          "type": "action",
+          "source": "locale",
+          "id": "installRegion",
+          "label": "$settings.language.region.install",
+          "busyLabel": "$settings.language.region.installing",
+          "elevated": true,
+          "condition": { "source": "locale", "key": "account.regionInstalled", "eq": false }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.language.otherAppsNeedConfig",
+          "condition": { "absent": { "file": "/usr/share/hyprnux/hyprland/hyprland.lua" } }
+        },
+        {
+          "type": "dropdown",
+          "key": "i18n.language",
+          "advanced": true,
+          "label": "$settings.language.appLanguage.label",
+          "optionsFrom": { "source": "i18n", "key": "languages" },
+          "options": [
+            {
+              "label": "$settings.language.appLanguage.auto",
+              "value": "auto",
+              "pinned": true,
+              "nameFrom": { "source": "locale", "key": "account.languageName" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "all-accounts",
+      "title": "$settings.language.section.allAccounts",
+      "advanced": true,
+      "elevated": true,
+      "store": "system-locale",
+      "condition": { "key": "available", "eq": true },
+      "savedLabel": "$settings.language.system.saved",
+      "controls": [
+        {
+          "type": "dropdown",
+          "key": "language",
+          "label": "$settings.language.language.label",
+          "info": "$settings.language.system.info",
+          "optionsFrom": { "source": "locale", "key": "languages" },
+          "overriddenBy": { "key": "i18n.accountLanguage", "unless": ["auto"] }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.language.system.consoleWarning",
+          "condition": { "key": "consoleSafe", "eq": false }
+        },
+        {
+          "type": "dropdown",
+          "key": "region",
+          "label": "$settings.language.region.label",
+          "info": "$settings.language.system.info",
+          "description": "$settings.language.system.description",
+          "optionsFrom": { "source": "locale", "key": "regions" },
+          "overriddenBy": { "key": "i18n.region", "unless": ["auto"] }
+        }
+      ]
+    }
+  ]
+}

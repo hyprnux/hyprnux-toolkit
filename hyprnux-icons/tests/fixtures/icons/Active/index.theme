@@ -1,0 +1,12 @@
+[Icon Theme]
+Name=Active
+Inherits=Base
+Directories=20x20/apps,20x20@2/apps
+
+[20x20/apps]
+Size=20
+
+[20x20@2/apps]
+Size=20
+Scale=2
+Type=Fixed

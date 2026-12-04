@@ -1,0 +1,49 @@
+// Family 11: tooltips
+//
+// Opaque surface_popup (deliberate), radius small, 1px Thick border (midway between
+// border_subtle and border_emphasis), Raised shadow, 6px padding, caption text in
+// text_tertiary.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `tooltip`,
+// `tooltip.background`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Upstream paints tooltips white on 80% black in every theme; a tooltip is a popup, so
+// it is opaque and follows the mode. `tooltip *` is upstream's own reset of inner
+// widgets (they must not draw a second background).
+
+@use 'settings';
+@use 'hx' as *;
+@use 'tokens';
+
+tooltip {
+  border-radius: tokens.$radius-small;
+  text-shadow: none;
+  box-shadow: none;
+
+  &.background {
+    color: hx(text_primary);
+    background-color: hx(surface_popup);
+    background-clip: padding-box;
+    border: 1px solid hx-mix(border_subtle, hx(border_emphasis), 50%);
+    box-shadow: 0 6px 20px hx-shadow(hx-by-mode(0.28, 0.16));
+  }
+
+  decoration {
+    border-radius: tokens.$radius-small;
+    box-shadow: none;
+  }
+
+  * {
+    padding: 6px;
+    color: hx(text_tertiary);
+    background-color: transparent;
+    font-size: 12px;
+  }
+}
+
+tooltip.csd decoration {
+  border-radius: tokens.$radius-small;
+}

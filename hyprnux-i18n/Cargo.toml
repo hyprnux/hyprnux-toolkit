@@ -1,0 +1,43 @@
+[package]
+name = "hyprnux-i18n"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "Hyprnux apps' localization: language and region resolution, i18next JSON v4 catalogs, ICU4X plurals and the catalog checks"
+publish = false
+
+[lib]
+name = "hyprnux_i18n"
+path = "src/lib.rs"
+
+[dependencies]
+# The versions hyprnux-settings already pins, so its lock gains no crate.
+# Every ICU4X crate keeps its default `compiled_data`: the CLDR data is
+# compiled in, and nothing is read at run time.
+icu_locale = "2.3"
+icu_plurals = "2.3"
+icu_decimal = { version = "2.3", features = ["alloc"] }
+# Dates and times (`datetime` feature): the medium date and hour:minute
+# formats of the region locale.
+icu_datetime = { version = "2.3", optional = true }
+# Catalog files and `$t()` options. Never with `unbounded_depth`: its
+# default depth limit (128) bounds the catalog flattening's recursion
+# (tests/guards.rs holds that).
+serde_json = "1.0"
+
+[features]
+default = []
+# `DateArg`/`TimeArg`, `I18n::format_date`/`format_time`.
+datetime = ["dep:icu_datetime"]
+# TEST ONLY. `test_data`: the resolution vectors and the path of `src`,
+# for other crates' tests. Turned on in dev-dependencies only, never in a
+# build that ships (Hyprnux's packaging checks this).
+test-data = []
+
+[dev-dependencies]
+# The `io` tests' account and system `locale.conf` files.
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"

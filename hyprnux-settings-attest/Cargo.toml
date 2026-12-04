@@ -1,0 +1,33 @@
+[package]
+name = "hyprnux-settings-attest"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "The attestation core of the Hyprnux settings standard: capabilities, canonical JSON, page digests, signed documents and the verification decision, without I/O"
+publish = false
+
+# No I/O, no process, no clock, no environment: the same crate builds for
+# the engine, the root helper, the attestation tool and the signing
+# service's WebAssembly worker (wasm32-unknown-unknown).
+[dependencies]
+serde = { version = "1.0", default-features = false, features = ["std", "derive"] }
+# Parses the manifest and the signed documents into values; the canonical
+# bytes are written by this crate (`canonical`), never by serde_json.
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+# The page digest and every file hash (pure Rust, builds for WebAssembly).
+sha2 = { version = "0.10", default-features = false }
+thiserror = "2"
+# A `secret` input's value (`actions::inputs`) is wiped when dropped. Pure
+# Rust, builds for WebAssembly.
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+
+[features]
+# TEST ONLY. `test_data`: the shared vectors and fixtures other crates'
+# tests read, as bytes. Turned on in dev-dependencies only, never in a
+# build that ships (checked by a test of the Hyprnux meta repository).
+test-data = []
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

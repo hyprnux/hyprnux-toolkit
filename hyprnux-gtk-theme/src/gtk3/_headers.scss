@@ -1,0 +1,53 @@
+// Family 12: table header rows
+//
+// Flat with text_secondary, a 1px border_subtle separator, no gradients.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `treeview header
+// button`, column headers.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Header cells are `button`s inside `treeview header`, so they out-weigh the default
+// button fill (`hx-up(4)`, see `_hx.scss`).
+
+@use 'hx' as *;
+@use 'tokens';
+
+treeview.view header button#{hx-up(4)},
+treeview header button#{hx-up(4)} {
+  padding: 4px 8px;
+  color: hx(text_secondary);
+  background-color: transparent;
+  background-image: none;
+  border-width: 0 1px 1px 0;
+  border-style: solid;
+  border-color: hx(border_subtle);
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
+  font-size: smaller;
+  font-weight: 600;
+
+  &:last-child {
+    border-right-color: transparent;
+  }
+  &:hover {
+    color: hx(text_primary);
+    background-color: hx(hover);
+    background-image: none;
+  }
+  &:active {
+    color: hx(text_primary);
+    background-color: hx(pressed);
+    background-image: none;
+  }
+  &:disabled {
+    color: hx(text_disabled);
+    background-color: transparent;
+    border-color: hx-alpha(border_subtle, 0.5);
+  }
+  &:backdrop {
+    color: hx(text_secondary);
+  }
+}

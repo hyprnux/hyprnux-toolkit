@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+<defs>
+<filter id="sh" x="-30%" y="-30%" width="170%" height="170%" color-interpolation-filters="sRGB">
+<feGaussianBlur in="SourceAlpha" stdDeviation="0.75"/><feOffset dx="0.25" dy="0.85" result="b"/>
+<feFlood flood-color="#000" flood-opacity="0.34"/><feComposite in2="b" operator="in"/>
+<feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<g filter="url(#sh)">
+<path d="M17.9 17.9C16.08 17.19 15.45 17.22 12.95 16.52A2.9 2.9 0 1 1 16.52 12.95C17.22 15.45 17.19 16.08 17.9 17.9Z" fill="#F5F5FA" stroke="#F5F5FA" stroke-width="2.3" stroke-linejoin="round"/>
+<path d="M21 14V21H14" fill="none" stroke="#F5F5FA" stroke-width="4.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M17.9 17.9C16.08 17.19 15.45 17.22 12.95 16.52A2.9 2.9 0 1 1 16.52 12.95C17.22 15.45 17.19 16.08 17.9 17.9Z" fill="#141424"/>
+<path d="M21 14V21H14" fill="none" stroke="#141424" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

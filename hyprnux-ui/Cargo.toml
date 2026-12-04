@@ -1,0 +1,204 @@
+[package]
+name = "hyprnux-ui"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "Shared UI toolkit for Hyprnux GUI applications — liquidGlass materials, engraved text, color palette"
+
+[dependencies]
+# The iced-free appearance model — `Appearance`, its plain sub-types, the
+# `appearance.json` five-tier cascade, day/night resolution, and the glass
+# preset data model — lives in its own crate so a future portal daemon or
+# other non-`iced` tool can use it. See `src/lib.rs`'s re-export doc and
+# `../hyprnux-appearance/README.md` for the full contract.
+hyprnux-appearance = { path = "../hyprnux-appearance" }
+# `desktop_sync` re-exports this crate's pure GTK/Qt/Hyprland
+# font + dark/light `Op` generator as-is — see `src/lib.rs`'s re-export doc
+# and `../hyprnux-desktop-sync/README.md` for the full contract.
+hyprnux-desktop-sync = { path = "../hyprnux-desktop-sync" }
+# `qr_code`: `primitives::qr_code` — pulls in `iced_widget`'s own
+# `qr_code` feature (canvas-drawn, `dep:qrcode` at 0.13, optional/
+# default-features-off in `iced_widget`'s own `Cargo.toml`) rather than a
+# hand-rolled canvas renderer, per this crate's own "prefer iced's built-in
+# widget when suitable" guidance. Purely additive: enables a new optional
+# transitive dependency (`qrcode`), does not change the resolved version of
+# anything already in `Cargo.lock`.
+#
+# `image-without-codecs`: the `image` widget, for `components::
+# avatar_image` and the photo cropper. Not iced's `image` feature: that one
+# turns on every codec of the `image` crate, AVIF encoding (rav1e) included,
+# a heavy build for every consumer. The three codecs a profile photo needs
+# come from the `image` dependency below instead.
+iced = { version = "0.14", features = ["advanced", "canvas", "image-without-codecs", "qr_code", "svg", "wgpu"] }
+# Decoders for `iced::widget::image::Handle::from_path`/`from_bytes`: PNG,
+# JPEG and WebP only — enables them on the `image` crate iced already
+# depends on, never used directly.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+bytemuck = { version = "1", features = ["derive"] }
+serde_json = "1"
+# `components::app_icon_initial`: the first letter of an app's
+# name is its first grapheme, not its first `char` ("É" written as E + a
+# combining accent, a flag, a ZWJ emoji). Already in the graph through iced
+# and cosmic-text at this version.
+unicode-segmentation = "1.12"
+# The secret field's buffer is zeroed on clear and on drop.
+zeroize = "1"
+serde = { version = "1.0", features = ["derive"] }
+# Extracted from `iced::window::run`'s `&dyn Window: HasWindowHandle +
+# HasDisplayHandle` inside the probe; the module itself only consumes the
+# raw pointers, not this crate's traits, but needs the same version iced's
+# own `rwh_06`-featured deps (wgpu, winit) already resolve to.
+raw-window-handle = "=0.6.2"
+# Error type for `internal::subsurface::SubsurfaceError`, matching the
+# `thiserror`-for-library-errors convention of the Hyprnux crates.
+# Already in `Cargo.lock` transitively; pinned to that
+# version rather than left to float.
+thiserror = "=2.0.18"
+# `fonts::installed_families`' cmap coverage check: fontdb 0.23 (pulled in
+# transitively via `cosmic_text`, which iced's global font system is built
+# on) re-exports only `Language`/`Stretch` from ttf-parser, not the
+# `Face`/`glyph_index` API a coverage check needs, so this crate takes it as
+# a direct dependency at the exact version fontdb itself resolves to
+# (already in `Cargo.lock` transitively; pinned rather than left to float so
+# the two never disagree on face parsing).
+ttf-parser = "0.25"
+# `internal::subsurface::registry` builds a second `iced_wgpu::Renderer` per
+# glass item (sharing the main window's `Engine` via the `Renderer::engine()`
+# vendor accessor — see `vendor/iced_wgpu-0.14.0/PATCH.md`'s "Engine
+# GPU-context accessors") and matches on `iced::Renderer::Primary`/`Secondary`
+# to find it. `iced` re-exports the *type* (`iced::Renderer` aliases straight
+# through to
+# `fallback::Renderer<iced_wgpu::Renderer, iced_tiny_skia::Renderer>`) but
+# not the `iced_wgpu` crate itself, so naming `iced_wgpu::Renderer`/`Engine`
+# from this crate needs it as a direct dependency. Already resolves to the
+# vendored, patched copy via `[patch.crates-io]` below — this is not a
+# second copy.
+iced_wgpu = "0.14"
+
+# `test-support`: the render-golden recorder's software renderer.
+iced_tiny_skia = { version = "0.14", optional = true }
+
+# Linux only: the Wayland and D-Bus plumbing (compositor glass items, screen capture,
+# shortcut inhibition, app menus, Hyprland control, the appearance timers). Off Linux
+# the `*_not_linux.rs` twins stand in for every module that uses them.
+[target.'cfg(target_os = "linux")'.dependencies]
+# The `wayland` backend of the windowing shell.
+iced = { version = "0.14", features = ["wayland"] }
+# Pinned exactly: 0.7.3 swapped two arguments of
+# `capture_output_frame_get_state` in a patch release, so a looser
+# requirement compiles in one consumer and not another.
+libwayshot = "=0.7.3"
+libc = "0.2"
+# `internal::subsurface`: a private Wayland connection onto the *same*
+# `wl_display` iced/winit already owns, used to create `wl_subsurface`
+# "compositor items" with `ext-background-effect-v1` blur regions. Every
+# one of these four is already resolved transitively in `Cargo.lock`
+# (winit → wayland-client/backend/protocols, wgpu → raw-window-handle) —
+# `=` pins keep them exactly on those versions rather than letting a
+# direct dependency drift to a newer patch release than the rest of the
+# graph. See `src/internal/subsurface/mod.rs` for the module doc.
+wayland-client = "=0.31.12"
+# `client_system`: the real `libwayland-client.so`-backed implementation
+# (`sys` module) that `Backend::from_foreign_display`/`ObjectId::from_ptr`
+# live in — already enabled transitively by winit's own `wayland` feature,
+# requested directly here because that's what this crate's code names.
+wayland-backend = { version = "=0.3.12", features = ["client_system"] }
+# `client`: generates the `client` submodules our code imports
+# (`wayland_protocols::wp::viewporter::client`, `...::ext::background_effect::v1::client`).
+# `staging`: `ext-background-effect-v1` lives under `protocols/staging/`.
+# `unstable`: `zwp_keyboard_shortcuts_inhibit_manager_v1` lives under
+# `protocols/unstable/`; `internal::shortcuts_inhibit` uses it for
+# `shortcut_field`'s recording-time inhibitor — no new crate, same pinned
+# version as everything else here.
+# All three already active crate-wide (smithay-client-toolkit requests
+# `client`/`staging`, and Cargo unifies features per-crate across the whole
+# build), requested directly for the same reason as `wayland-backend` above.
+wayland-protocols = { version = "=0.32.10", features = ["client", "staging", "unstable"] }
+# `app_menu`: the menus a window hands to the desktop's menu bar, served as
+# `com.canonical.dbusmenu` and announced with `org_kde_kwin_appmenu`. Both
+# already in the tree (zbus through iced's theme detection, the plasma
+# protocols through winit); the protocols pinned like the other wayland crates.
+zbus = { version = "5.13", default-features = false, features = ["async-io"] }
+wayland-protocols-plasma = { version = "=0.3.10", features = ["client"] }
+# `internal::subsurface::protocol::hyprglass_item` generates the
+# client bindings for the `hyprglass_item_v1` extension protocol
+# (`protocols/hyprglass-item-v1.xml`) via `wayland_scanner::
+# generate_interfaces!`/`generate_client_code!` — the exact macro shape
+# `wayland-protocols` itself uses for every protocol it bundles (see that
+# crate's `src/protocol_macro.rs`), applied by hand here since this XML is a
+# hyprglass-plugin-specific extension, not one `wayland-protocols` will ever
+# ship. Pinned to the exact version already resolved transitively (via
+# `wayland-protocols`'s own dependency on it, see `Cargo.lock`) so the
+# generated code's expectations of `wayland-backend`/`wayland-client`'s API
+# never drift from what the rest of this crate's Wayland bindings were
+# generated against.
+wayland-scanner = "=0.31.8"
+
+[features]
+# `render_golden` for other crates' tests: a component laid out and drawn
+# headless, written as text, to pin how an app draws a shared component.
+test-support = ["dep:iced_tiny_skia"]
+# TEST ONLY. `test_data`: the appearance vectors and the path of `src`,
+# for other crates' tests. No dependency. Turned on in dev-dependencies
+# only, never in a build that ships (Hyprnux's packaging checks it).
+test-data = []
+
+[dev-dependencies]
+# The font guard test's scanner, shared with hyprnux-settings.
+hyprnux-font-scan = { path = "../hyprnux-font-scan" }
+# showcase example only (Cargo unifies dev-dependency features for
+# example/test builds, not for a plain `cargo build --lib`): the library's
+# own `iced` dependency below enables no executor backend
+# (`iced_futures::backend::null`, confirmed by `iced::time::every` failing
+# to resolve), so `--scroll-offset`'s one-shot delayed `Task` (main.rs) has
+# no timer to run on without this. `smol`, not `thread-pool`: the
+# `thread-pool` backend's `time` module is empty (no `every`) — only
+# `tokio`/`smol` implement a timer.
+iced = { version = "0.14", features = ["smol"] }
+# `--surface-format` QA (see `PATCH.md`'s "Surface format modes"): already in
+# `Cargo.lock` transitively (`iced_wgpu` and friends depend on it), but not
+# usable from `main.rs` without being a direct dependency — Cargo only
+# exposes a crate's own declared dependencies, not its transitive ones.
+# Needed so the showcase can install a minimal stderr `log::Log` sink and
+# actually see `iced_wgpu::window::compositor`'s existing `log::info!` calls
+# (available/selected surface formats): without any logger installed at all,
+# `RUST_LOG` has nothing to configure and those calls silently go nowhere.
+log = "0.4"
+# Layout tests (`components::first_fit`): a headless `iced::Renderer`
+# (`Renderer::Secondary`), no GPU. Already in `Cargo.lock` through `iced`.
+iced_tiny_skia = "0.14"
+iced_test = "0.14"
+# The render goldens' first line: the sha256 of their inputs. Already in
+# `Cargo.lock` through the dependency graph.
+sha2 = "0.10"
+# The appearance watch test's writes wait for their own close event
+# (`hyprnux_appearance::testing`, `appearance::watch`).
+hyprnux-appearance = { path = "../hyprnux-appearance", features = ["test-support"] }
+# The glass shader's validation test (`internal::glass_backdrop::pipeline`): parses and
+# validates `shader.wgsl` with no GPU. Already in `Cargo.lock` through `wgpu`.
+naga = { version = "27", features = ["wgsl-in"] }
+
+[lib]
+name = "hyprnux_ui"
+path = "src/lib.rs"
+
+[[example]]
+name = "showcase"
+path = "examples/showcase/main.rs"
+
+[[example]]
+name = "subsurface_probe"
+path = "examples/subsurface_probe/main.rs"
+
+# Real in-app backdrop-filter glass needs a custom `shader::Primitive` to
+# sample the pixels already drawn beneath it this frame. `iced_wgpu` doesn't
+# expose that, and the swapchain surface on this machine's driver rejects
+# `COPY_SRC` outright — see `vendor/iced_wgpu-0.14.0/PATCH.md` for the
+# (verified-portable) offscreen scene-texture-plus-blit patch and why it's
+# needed. `[patch.crates-io]` only applies to this workspace root; shipping
+# this beyond hyprnux-ui means repeating this block in every other package
+# that depends on `iced` (hyprnux-settings, hyprnux-assistant,
+# hyprnux-droplet/gui — see PATCH.md's "Downstream implication").
+[patch.crates-io]
+iced_wgpu = { path = "vendor/iced_wgpu-0.14.0" }

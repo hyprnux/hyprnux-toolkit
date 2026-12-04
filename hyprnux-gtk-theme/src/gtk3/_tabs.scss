@@ -1,0 +1,190 @@
+// Family 7: tabs, view switchers, segmented controls
+//
+// A row of medium-radius buttons without a container: the selected segment a solid
+// accent_strong button with on_accent text, the others ghost; no underline indicators.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `notebook`,
+// `notebook > header > tabs > tab`, `stackswitcher`, `.linked` segmented buttons.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Segment buttons are `button`s, so they must out-weigh both the
+// default fill in `_buttons.scss` and the header bar's linked fill (`hx-up(8)`).
+
+@use 'hx' as *;
+@use 'tokens';
+
+$_r: tokens.$radius-medium;
+$_ring-r: $_r + 2px;
+
+// No container: hyprnux-ui's segments are separate buttons in a row, spacing 0, each a
+// full medium-radius button; the selected one is a solid accent_strong button.
+@mixin _track {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+@mixin _segment {
+  color: hx(text_primary);
+  background-color: transparent;
+  background-image: none;
+  border: 1px solid transparent;
+  border-radius: $_r;
+  -gtk-outline-radius: $_ring-r;
+  box-shadow: none;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+
+  &:hover {
+    color: hx(text_primary);
+    background-color: hx(hover);
+    background-image: none;
+  }
+  &:active {
+    background-color: hx(pressed);
+  }
+  &:checked {
+    color: hx(on_accent);
+    background-color: hx(accent_strong);
+    background-image: none;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  &:checked:hover {
+    background-image: hx-lift(0.12);
+  }
+  &:disabled {
+    color: hx(text_disabled);
+    background-color: transparent;
+  }
+  &:checked:disabled {
+    background-color: hx-alpha(accent_strong, 0.35);
+    box-shadow: none;
+  }
+  &:backdrop {
+    color: hx(text_secondary);
+  }
+  &:backdrop:checked {
+    color: hx(on_accent);
+  }
+}
+
+// --- Stack switcher and view switcher ---------------------------------------------------
+stackswitcher {
+  @include _track;
+}
+
+stackswitcher > button#{hx-up(8)},
+stackswitcher.linked > button#{hx-up(8)},
+headerbar stackswitcher > button#{hx-up(8)} {
+  @include _segment;
+  // 16 + 2 x 7 padding + 2 x 1 border = 32
+  min-height: 16px;
+  padding: 7px 12px;
+  border-right-style: solid;
+}
+
+// The header bar is 40 high: 32 segments with a 4px margin.
+headerbar stackswitcher {
+  margin: 4px 0;
+}
+
+// libhandy's HdyViewSwitcher renders the same buttons.
+viewswitcher {
+  @include _track;
+
+  > button.radio#{hx-up(8)} {
+    @include _segment;
+  }
+}
+
+// --- Notebook --------------------------------------------------------------------------------
+// Tabs are the segments of a track that spans the tab strip. Upstream draws the strip
+// with a 1px edge, an underline on the selected tab and overlapping margins (the tab
+// strip and the page share an edge); none of that here.
+// Upstream leaves the notebook's own 1px edge around strip and page (the `.frame` class of
+// a notebook with show-border): the page is the card, the strip is the track.
+notebook#{hx-up(2)},
+notebook.frame#{hx-up(2)} {
+  border-style: none;
+  box-shadow: none;
+}
+
+notebook {
+  > header#{hx-up(1)} {
+    padding: 6px 8px;
+    border-width: 0;
+    border-style: none;
+    background-color: transparent;
+    background-image: none;
+  }
+
+  > header.top#{hx-up(1)},
+  > header.bottom#{hx-up(1)},
+  > header.left#{hx-up(1)},
+  > header.right#{hx-up(1)} {
+    border-style: none;
+  }
+
+  > header > tabs#{hx-up(2)},
+  > header.top > tabs#{hx-up(2)},
+  > header.bottom > tabs#{hx-up(2)},
+  > header.left > tabs#{hx-up(2)},
+  > header.right > tabs#{hx-up(2)} {
+    @include _track;
+    margin: 0;
+  }
+
+  > header.top > tabs:not(:only-child)#{hx-up(2)},
+  > header.bottom > tabs:not(:only-child)#{hx-up(2)},
+  > header.left > tabs:not(:only-child)#{hx-up(2)},
+  > header.right > tabs:not(:only-child)#{hx-up(2)} {
+    margin: 0;
+  }
+
+  > header > tabs > tab#{hx-up(3)},
+  > header.top > tabs > tab#{hx-up(3)},
+  > header.bottom > tabs > tab#{hx-up(3)},
+  > header.left > tabs > tab#{hx-up(3)},
+  > header.right > tabs > tab#{hx-up(3)},
+  > header.top > tabs > tab.reorderable-page#{hx-up(3)},
+  > header.bottom > tabs > tab.reorderable-page#{hx-up(3)},
+  > header.left > tabs > tab.reorderable-page#{hx-up(3)},
+  > header.right > tabs > tab.reorderable-page#{hx-up(3)} {
+    @include _segment;
+    min-height: 16px;
+    min-width: 16px;
+    padding: 7px 12px;
+  }
+
+  // The close button of a tab is small and quiet until hovered.
+  > header tab button.flat#{hx-up(7)} {
+    min-width: 20px;
+    min-height: 20px;
+    margin: 0;
+    padding: 0;
+    color: hx(text_tertiary);
+    border-radius: 9999px;
+
+    &:hover {
+      color: hx(text_primary);
+      background-color: hx(hover);
+    }
+    &:active {
+      background-color: hx(pressed);
+    }
+  }
+
+  // The page under the strip is a content card.
+  > stack:not(:only-child) {
+    background-color: hx(surface_regular);
+    border: 1px solid hx(border_subtle);
+    border-radius: $_r;
+  }
+}

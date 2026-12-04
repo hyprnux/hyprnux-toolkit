@@ -1,0 +1,30 @@
+# inputs sha256: fixture=5ab7875de60707573bfd577ff61f0e8577d1be51878a981568e31697a28086ad fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of nav_item_rail_disabled, dark theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== nav_item_rail_disabled(Package, "Soon", Some("Coming soon"))
+room 72x200
+layout
+  0,0 56x51
+    14.95,8 26.09x35
+      18,8 20x20
+      14.95,32 26.09x11
+operations
+  text "\u{e390}" 18,8 20x20
+  text "Soon" 14.95,32 26.09x11
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e390}"] at 18,8 ink #858594ff font "Phosphor" Normal size 20 min 20x20
+    text ["Soon"] at 14.95,32 ink #858594ff font "DM Sans" Medium size 11 min 26.09x11
+== nav_item_rail_disabled(Package, "Repositories", None)
+room 72x200
+layout
+  0,0 56x51
+    0,8 56x35
+      18,8 20x20
+      0,32 56x11
+operations
+  text "\u{e390}" 18,8 20x20
+  text "Repositories" 0,32 56x11
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e390}"] at 18,8 ink #858594ff font "Phosphor" Normal size 20 min 20x20
+    text ["Repositories"] at -4.48,32 ink #858594ff font "DM Sans" Medium size 11 min 64.97x11

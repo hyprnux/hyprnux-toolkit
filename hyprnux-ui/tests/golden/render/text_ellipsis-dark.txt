@@ -1,0 +1,24 @@
+# inputs sha256: fixture=87b1914e58ae2aeae00dc26d7eac96a6a2c2b0143f904e77f30667591ddd25d7 fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of text_ellipsis, dark theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== text_ellipsis("Short") 200px wide
+room 200x60
+layout
+  0,0 200x19
+    0,0.4 35.14x18.2
+operations
+  text "Short" 0,0 200x19
+  one line cut=false 0,0 200x19
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["Short"] at 0,0.4 ink #f5f5faff font "DM Sans" Normal size 14 min 35.14x18.2
+== text_ellipsis("A line long enough to be cut at this width") 120px wide
+room 120x60
+layout
+  0,0 120x19
+    0,0.4 118.26x18.2
+operations
+  text "A line long enough to be cut at this width" 0,0 120x19
+  one line cut=true 0,0 120x19
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["A line long enoug…"] at 0,0.4 ink #f5f5faff font "DM Sans" Normal size 14 min 118.26x18.2

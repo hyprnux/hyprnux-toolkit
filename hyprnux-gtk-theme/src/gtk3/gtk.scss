@@ -1,0 +1,4 @@
+// Light variant. See `_theme.scss` for the content.
+
+@use 'settings' with ($variant: 'light');
+@use 'theme';

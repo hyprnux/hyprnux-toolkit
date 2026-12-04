@@ -1,0 +1,84 @@
+// Family 6: combo boxes and drop-downs
+//
+// Drawn like a text entry (hyprnux-ui's themed trigger), not like a button: Thick fill,
+// border_subtle -> border_emphasis on hover, no pressed or open styling, with a chevron; the popup list is a menu (see `_menus-
+// popovers.scss`).
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `combobox`,
+// `combobox button`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// The combo's button is a `button.combo`: it is restyled below over the default button
+// look of `_buttons.scss`. The chevron is upstream's single one (hyprnux-ui has a double
+// CaretUpDown; a symbolic asset would be needed). Combos with an entry are a linked entry +
+// button pair that follows the entry rules.
+
+@use 'hx' as *;
+@use 'tokens';
+
+$_r: tokens.$radius-medium;
+$_ring-r: $_r + 2px;
+
+combobox button.combo#{hx-up(4)},
+combobox > box > button.combo#{hx-up(4)} {
+  color: hx(text_primary);
+  background-color: hx(surface_thick);
+  background-image: none;
+  border-color: hx(border_subtle);
+  border-radius: $_r;
+  -gtk-outline-radius: $_ring-r;
+  min-height: 30px;
+  padding: 0 12px;
+  font-weight: 400;
+
+  &:hover {
+    background-image: none;
+    border-color: hx(border_emphasis);
+  }
+  &:active,
+  &:checked {
+    background-color: hx(surface_thick);
+    background-image: none;
+    border-color: hx(border_subtle);
+  }
+  &:active:hover,
+  &:checked:hover {
+    border-color: hx(border_emphasis);
+  }
+  &:disabled {
+    color: hx(text_disabled);
+    background-color: hx-alpha(surface_thick, 0.6);
+    border-color: hx(border_subtle);
+  }
+}
+
+combobox {
+  arrow {
+    min-width: 16px;
+    min-height: 16px;
+    color: hx(text_disabled);
+    -gtk-icon-source: -gtk-icontheme('pan-down-symbolic');
+  }
+
+  &:disabled arrow {
+    color: hx(text_disabled);
+  }
+
+  // Combo with an entry (GtkComboBox has-entry): entry and button read as one field.
+  &.linked entry {
+    border-radius: $_r 0 0 $_r;
+    -gtk-outline-radius: $_ring-r 0 0 $_ring-r;
+  }
+  &.linked button:nth-child(2) {
+    &:dir(ltr) {
+      border-radius: 0 $_r $_r 0;
+      -gtk-outline-radius: 0 $_ring-r $_ring-r 0;
+    }
+    &:dir(rtl) {
+      border-radius: $_r 0 0 $_r;
+      -gtk-outline-radius: $_ring-r 0 0 $_ring-r;
+    }
+  }
+}

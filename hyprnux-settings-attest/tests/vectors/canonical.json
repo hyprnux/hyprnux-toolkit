@@ -1,0 +1,250 @@
+{
+  "serialize": [
+    {
+      "name": "keys sorted by bytes, uppercase and underscore first",
+      "value": {
+        "b": 1,
+        "a": 2,
+        "A": 3,
+        "_": 4,
+        "aa": 5
+      },
+      "canonical": "{\"A\":3,\"_\":4,\"a\":2,\"aa\":5,\"b\":1}"
+    },
+    {
+      "name": "nested objects sorted at every level",
+      "value": {
+        "z": {
+          "y": [
+            {
+              "b": true,
+              "a": false
+            }
+          ],
+          "x": {}
+        },
+        "a": []
+      },
+      "canonical": "{\"a\":[],\"z\":{\"x\":{},\"y\":[{\"a\":false,\"b\":true}]}}"
+    },
+    {
+      "name": "non-ASCII text kept as its UTF-8 bytes",
+      "value": "é ✓ 😀 日本",
+      "canonical": "\"é ✓ 😀 日本\""
+    },
+    {
+      "name": "two-character escapes",
+      "value": "\"\\\b\t\n\f\r",
+      "canonical": "\"\\\"\\\\\\b\\t\\n\\f\\r\""
+    },
+    {
+      "name": "other controls as lowercase \\u00xx",
+      "value": "\u0000\u0001\u001f\u000b",
+      "canonical": "\"\\u0000\\u0001\\u001f\\u000b\""
+    },
+    {
+      "name": "DEL and the line separators stay raw",
+      "value": "  ",
+      "canonical": "\"  \""
+    },
+    {
+      "name": "no Unicode normalization: decomposed e acute",
+      "value": "é",
+      "canonical": "\"é\""
+    },
+    {
+      "name": "no Unicode normalization: precomposed e acute",
+      "value": "é",
+      "canonical": "\"é\""
+    },
+    {
+      "name": "slash is not escaped",
+      "value": "a/b",
+      "canonical": "\"a/b\""
+    },
+    {
+      "name": "integers in shortest form",
+      "value": [
+        0,
+        1,
+        10,
+        100,
+        9007199254740991
+      ],
+      "canonical": "[0,1,10,100,9007199254740991]"
+    },
+    {
+      "name": "booleans and empty containers",
+      "value": {
+        "t": true,
+        "f": false,
+        "o": {},
+        "l": []
+      },
+      "canonical": "{\"f\":false,\"l\":[],\"o\":{},\"t\":true}"
+    }
+  ],
+  "refuse": [
+    {
+      "name": "null",
+      "value": null,
+      "error": "null"
+    },
+    {
+      "name": "null inside an object",
+      "value": {
+        "a": null
+      },
+      "error": "null"
+    },
+    {
+      "name": "negative integer",
+      "value": -1,
+      "error": "number"
+    },
+    {
+      "name": "fraction",
+      "value": 1.5,
+      "error": "number"
+    },
+    {
+      "name": "whole number written as a float",
+      "value": 2.0,
+      "error": "number"
+    },
+    {
+      "name": "above 2^53 - 1",
+      "value": 9007199254740992,
+      "error": "number"
+    },
+    {
+      "name": "non-ASCII key",
+      "value": {
+        "clé": 1
+      },
+      "error": "non-ascii-key"
+    }
+  ],
+  "parse": [
+    {
+      "name": "canonical object",
+      "text": "{\"a\":[1,\"x\"],\"b\":true}",
+      "ok": true
+    },
+    {
+      "name": "raw non-ASCII",
+      "text": "\"é\"",
+      "ok": true
+    },
+    {
+      "name": "lowercase control escape",
+      "text": "\"\\u001f\"",
+      "ok": true
+    },
+    {
+      "name": "space after colon",
+      "text": "{\"a\": 1}",
+      "ok": false
+    },
+    {
+      "name": "trailing newline",
+      "text": "{\"a\":1}\n",
+      "ok": false
+    },
+    {
+      "name": "leading space",
+      "text": " {\"a\":1}",
+      "ok": false
+    },
+    {
+      "name": "keys out of order",
+      "text": "{\"b\":1,\"a\":1}",
+      "ok": false
+    },
+    {
+      "name": "duplicate key",
+      "text": "{\"a\":1,\"a\":1}",
+      "ok": false
+    },
+    {
+      "name": "duplicate key, different values",
+      "text": "{\"a\":1,\"a\":2}",
+      "ok": false
+    },
+    {
+      "name": "escaped non-ASCII",
+      "text": "\"\\u00e9\"",
+      "ok": false
+    },
+    {
+      "name": "escaped ASCII letter",
+      "text": "\"\\u0041\"",
+      "ok": false
+    },
+    {
+      "name": "uppercase control escape",
+      "text": "\"\\u001F\"",
+      "ok": false
+    },
+    {
+      "name": "\\u000a instead of \\n",
+      "text": "\"\\u000a\"",
+      "ok": false
+    },
+    {
+      "name": "escaped slash",
+      "text": "\"\\/\"",
+      "ok": false
+    },
+    {
+      "name": "leading zero",
+      "text": "01",
+      "ok": false
+    },
+    {
+      "name": "minus zero",
+      "text": "-0",
+      "ok": false
+    },
+    {
+      "name": "float form",
+      "text": "1.0",
+      "ok": false
+    },
+    {
+      "name": "exponent form",
+      "text": "1e2",
+      "ok": false
+    },
+    {
+      "name": "null",
+      "text": "null",
+      "ok": false
+    },
+    {
+      "name": "lone surrogate escape",
+      "text": "\"\\ud800\"",
+      "ok": false
+    },
+    {
+      "name": "surrogate pair escape",
+      "text": "\"\\ud83d\\ude00\"",
+      "ok": false
+    },
+    {
+      "name": "byte order mark",
+      "hex": "efbbbf7b7d",
+      "ok": false
+    },
+    {
+      "name": "invalid UTF-8",
+      "hex": "22ff22",
+      "ok": false
+    },
+    {
+      "name": "overlong UTF-8",
+      "hex": "22c0af22",
+      "ok": false
+    }
+  ]
+}

@@ -1,0 +1,629 @@
+[
+  {
+    "name": "bool true",
+    "input": {
+      "type": "bool",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": true,
+    "arg": "true"
+  },
+  {
+    "name": "bool false",
+    "input": {
+      "type": "bool",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": false,
+    "arg": "false"
+  },
+  {
+    "name": "bool from a string",
+    "input": {
+      "type": "bool",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "true",
+    "error": "type"
+  },
+  {
+    "name": "int in range",
+    "input": {
+      "type": "int",
+      "min": -5,
+      "max": 10,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": 7,
+    "arg": "7"
+  },
+  {
+    "name": "int at min",
+    "input": {
+      "type": "int",
+      "min": -5,
+      "max": 10,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": -5,
+    "arg": "-5"
+  },
+  {
+    "name": "int at max",
+    "input": {
+      "type": "int",
+      "min": -5,
+      "max": 10,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": 10,
+    "arg": "10"
+  },
+  {
+    "name": "int as a whole float",
+    "input": {
+      "type": "int",
+      "min": -5,
+      "max": 10,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": 3.0,
+    "arg": "3"
+  },
+  {
+    "name": "int above max",
+    "input": {
+      "type": "int",
+      "min": -5,
+      "max": 10,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": 11,
+    "error": "range"
+  },
+  {
+    "name": "int below min",
+    "input": {
+      "type": "int",
+      "min": -5,
+      "max": 10,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": -6,
+    "error": "range"
+  },
+  {
+    "name": "int with a fraction",
+    "input": {
+      "type": "int",
+      "min": -5,
+      "max": 10,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": 2.5,
+    "error": "type"
+  },
+  {
+    "name": "int from a string",
+    "input": {
+      "type": "int",
+      "min": -5,
+      "max": 10,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "3",
+    "error": "type"
+  },
+  {
+    "name": "enum listed",
+    "input": {
+      "type": "enum",
+      "values": [
+        "disk",
+        "network"
+      ],
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "disk",
+    "arg": "disk"
+  },
+  {
+    "name": "enum not listed",
+    "input": {
+      "type": "enum",
+      "values": [
+        "disk",
+        "network"
+      ],
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "tape",
+    "error": "notListed"
+  },
+  {
+    "name": "enum case differs",
+    "input": {
+      "type": "enum",
+      "values": [
+        "disk",
+        "network"
+      ],
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "Disk",
+    "error": "notListed"
+  },
+  {
+    "name": "enum from a number",
+    "input": {
+      "type": "enum",
+      "values": [
+        "disk",
+        "network"
+      ],
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": 1,
+    "error": "type"
+  },
+  {
+    "name": "text short",
+    "input": {
+      "type": "text",
+      "maxLength": 5,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "hello",
+    "arg": "hello"
+  },
+  {
+    "name": "text counts characters, not bytes",
+    "input": {
+      "type": "text",
+      "maxLength": 5,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "héllo",
+    "arg": "héllo"
+  },
+  {
+    "name": "text empty",
+    "input": {
+      "type": "text",
+      "maxLength": 5,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "",
+    "arg": ""
+  },
+  {
+    "name": "text too long",
+    "input": {
+      "type": "text",
+      "maxLength": 5,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "hello!",
+    "error": "tooLong"
+  },
+  {
+    "name": "text with a newline",
+    "input": {
+      "type": "text",
+      "maxLength": 5,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "a\nb",
+    "error": "control"
+  },
+  {
+    "name": "text with a tab",
+    "input": {
+      "type": "text",
+      "maxLength": 5,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "a\tb",
+    "error": "control"
+  },
+  {
+    "name": "text with NUL",
+    "input": {
+      "type": "text",
+      "maxLength": 5,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "a\u0000",
+    "error": "control"
+  },
+  {
+    "name": "text from a bool",
+    "input": {
+      "type": "text",
+      "maxLength": 5,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": true,
+    "error": "type"
+  },
+  {
+    "name": "text matching its pattern",
+    "input": {
+      "type": "text",
+      "maxLength": 63,
+      "pattern": "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "my-box",
+    "arg": "my-box"
+  },
+  {
+    "name": "text missing its pattern",
+    "input": {
+      "type": "text",
+      "maxLength": 63,
+      "pattern": "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "-box",
+    "error": "pattern"
+  },
+  {
+    "name": "text with a space against its pattern",
+    "input": {
+      "type": "text",
+      "maxLength": 63,
+      "pattern": "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "my box",
+    "error": "pattern"
+  },
+  {
+    "name": "set in declared order",
+    "input": {
+      "type": "set",
+      "values": [
+        "read",
+        "write",
+        "exec"
+      ],
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": [
+      "exec",
+      "read"
+    ],
+    "arg": "read,exec"
+  },
+  {
+    "name": "set empty",
+    "input": {
+      "type": "set",
+      "values": [
+        "read",
+        "write",
+        "exec"
+      ],
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": [],
+    "arg": ""
+  },
+  {
+    "name": "set value not listed",
+    "input": {
+      "type": "set",
+      "values": [
+        "read",
+        "write",
+        "exec"
+      ],
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": [
+      "read",
+      "fly"
+    ],
+    "error": "notListed"
+  },
+  {
+    "name": "set value twice",
+    "input": {
+      "type": "set",
+      "values": [
+        "read",
+        "write",
+        "exec"
+      ],
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": [
+      "read",
+      "read"
+    ],
+    "error": "duplicate"
+  },
+  {
+    "name": "set from a string",
+    "input": {
+      "type": "set",
+      "values": [
+        "read",
+        "write",
+        "exec"
+      ],
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "read",
+    "error": "type"
+  },
+  {
+    "name": "date real",
+    "input": {
+      "type": "date",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "2026-10-16",
+    "arg": "2026-10-16"
+  },
+  {
+    "name": "date leap day",
+    "input": {
+      "type": "date",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "2024-02-29",
+    "arg": "2024-02-29"
+  },
+  {
+    "name": "date not a leap year",
+    "input": {
+      "type": "date",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "2026-02-29",
+    "error": "date"
+  },
+  {
+    "name": "date month 13",
+    "input": {
+      "type": "date",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "2026-13-01",
+    "error": "date"
+  },
+  {
+    "name": "date with a time",
+    "input": {
+      "type": "date",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "2026-10-16T00:00:00Z",
+    "error": "date"
+  },
+  {
+    "name": "date short form",
+    "input": {
+      "type": "date",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "2026-1-6",
+    "error": "date"
+  },
+  {
+    "name": "id lowercase hex",
+    "input": {
+      "type": "id",
+      "length": 8,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "0123abcd",
+    "arg": "0123abcd"
+  },
+  {
+    "name": "id uppercase",
+    "input": {
+      "type": "id",
+      "length": 8,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "0123ABCD",
+    "error": "id"
+  },
+  {
+    "name": "id too short",
+    "input": {
+      "type": "id",
+      "length": 8,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "0123abc",
+    "error": "id"
+  },
+  {
+    "name": "id not hex",
+    "input": {
+      "type": "id",
+      "length": 8,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "0123abcg",
+    "error": "id"
+  },
+  {
+    "name": "secret never an argument",
+    "input": {
+      "type": "secret",
+      "maxLength": 8,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "hunter2",
+    "stdin": true
+  },
+  {
+    "name": "secret too long",
+    "input": {
+      "type": "secret",
+      "maxLength": 8,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "123456789",
+    "error": "tooLong"
+  },
+  {
+    "name": "file never an argument",
+    "input": {
+      "type": "file",
+      "maxBytes": 4,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "abcd",
+    "stdin": true
+  },
+  {
+    "name": "file too big",
+    "input": {
+      "type": "file",
+      "maxBytes": 4,
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "abcde",
+    "error": "tooLong"
+  },
+  {
+    "name": "path absolute",
+    "input": {
+      "type": "path",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "/home/me/notes",
+    "arg": "/home/me/notes"
+  },
+  {
+    "name": "path relative",
+    "input": {
+      "type": "path",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "notes",
+    "error": "notAbsolute"
+  },
+  {
+    "name": "path with a newline",
+    "input": {
+      "type": "path",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": "/a\nb",
+    "error": "control"
+  },
+  {
+    "name": "path from a number",
+    "input": {
+      "type": "path",
+      "from": {
+        "key": "k"
+      }
+    },
+    "value": 3,
+    "error": "type"
+  }
+]

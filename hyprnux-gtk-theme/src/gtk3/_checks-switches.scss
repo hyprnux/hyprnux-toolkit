@@ -1,0 +1,180 @@
+// Families 3 and 4: check boxes, radios, switches
+//
+// Checks 18px radius small, transparent when off with a border_subtle edge (border_emphasis
+// on hover, no hover fill); accent fill and white mark when on. Radios: transparent, accent
+// ring and a 9px accent dot when on. Switch: 40x20 pill, toggle_off when off, accent when
+// on, 12px white knob inset 4px, no shadow, no track edge, no hover change.
+//
+// The on fill of checks and switches is hyprnux-ui's accent_glyph_fill (radios keep
+// accent). A values file without accentGlyphFill falls back to accent_strong, see
+// `_named-colors.scss`.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `check`,
+// `radio`, `switch`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Sizes are content box: a check is 14 + 2 x 2 border = 18, the mark is upstream's
+// recolored asset, so it takes `color`. Upstream paints the fill with `background-image:
+// image(<color>)`; here the fill is `background-color` so hover/pressed can overlay it.
+
+@use 'settings';
+@use 'hx' as *;
+@use 'tokens';
+
+@mixin _indicator {
+  min-width: 14px;
+  min-height: 14px;
+  margin: 0 4px;
+  padding: 0;
+  border: 2px solid hx(border_subtle);
+  color: hx(on_accent);
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+
+  &:hover {
+    border-color: hx(border_emphasis);
+  }
+  &:disabled {
+    border-color: hx-alpha(border_subtle, 0.5);
+    background-color: transparent;
+  }
+
+  // On: accent fill, white mark. `:indeterminate` is the same state with a dash.
+  &:checked,
+  &:indeterminate {
+    color: hx(on_accent);
+    background-color: hx(accent_glyph_fill);
+    background-image: none;
+    border-color: transparent;
+  }
+  &:checked:hover,
+  &:indeterminate:hover {
+    background-color: hx(accent_glyph_fill);
+    background-image: hx-lift(0.12);
+    border-color: transparent;
+  }
+  &:checked:disabled,
+  &:indeterminate:disabled {
+    color: hx-alpha(on_accent, 0.6);
+    background-color: hx-alpha(accent_glyph_fill, 0.35);
+    background-image: none;
+    border-color: transparent;
+  }
+  &:backdrop:checked,
+  &:backdrop:indeterminate {
+    color: hx-alpha(on_accent, 0.7);
+  }
+}
+
+check#{hx-up(2)},
+radio#{hx-up(2)} {
+  @include _indicator;
+}
+
+check {
+  border-radius: tokens.$radius-small;
+}
+
+radio {
+  border-radius: 9999px;
+}
+
+// A radio is never filled: an accent ring around a 9px accent dot (half the 18px box).
+// The dot is a gradient, not upstream's mark asset.
+radio#{hx-up(3)}:checked,
+radio#{hx-up(3)}:indeterminate,
+radio#{hx-up(3)}:checked:hover,
+radio#{hx-up(3)}:indeterminate:hover,
+radio#{hx-up(3)}:checked:backdrop {
+  -gtk-icon-source: none;
+  color: hx(accent);
+  background-color: transparent;
+  background-image: radial-gradient(circle, #{hx(accent)} 4.5px, transparent 5px);
+  border-color: hx(accent);
+}
+radio#{hx-up(3)}:checked:disabled,
+radio#{hx-up(3)}:indeterminate:disabled {
+  background-color: transparent;
+  background-image: radial-gradient(circle, #{hx-alpha(accent, 0.35)} 4.5px, transparent 5px);
+  border-color: hx-alpha(accent, 0.35);
+}
+
+// Rows of a list keep upstream's own colors for marks on a selected row, but the row is
+// no longer an accent bar: the mark follows the same on/off look.
+treeview.view check#{hx-up(2)}:selected,
+treeview.view radio#{hx-up(2)}:selected {
+  color: hx(on_accent);
+}
+
+// --- Switch -------------------------------------------------------------------------------
+// Track 40x20. GTK sizes a switch as two sliders wide: a 12px knob with a 4px margin is a
+// 20px slider box, so no padding or border on the track is needed.
+switch#{hx-up(2)} {
+  min-height: 0;
+  padding: 0;
+  border: none;
+  border-radius: 9999px;
+  color: hx(text_primary);
+  background-color: hx(toggle_off);
+  background-image: none;
+  box-shadow: none;
+  text-shadow: none;
+
+  &:checked {
+    color: hx(on_accent);
+    background-color: hx(accent_glyph_fill);
+    background-image: none;
+  }
+  &:disabled {
+    color: hx(text_disabled);
+    background-color: hx-alpha(toggle_off, 0.5);
+    background-image: none;
+  }
+  &:checked:disabled {
+    background-color: hx-alpha(accent_glyph_fill, 0.5);
+  }
+  &:backdrop {
+    color: hx(text_secondary);
+  }
+  &:backdrop:checked {
+    background-color: hx-alpha(accent_glyph_fill, 0.7);
+  }
+
+  slider {
+    min-width: 12px;
+    min-height: 12px;
+    margin: 4px;
+    border: none;
+    border-radius: 9999px;
+    -gtk-outline-radius: 9999px;
+    background-color: white;
+    background-image: none;
+    box-shadow: none;
+  }
+  &:hover slider,
+  &:checked slider,
+  &:checked:hover slider {
+    background-color: white;
+  }
+  &:disabled slider {
+    background-color: hx-white(0.5);
+  }
+  &:backdrop slider,
+  &:backdrop:checked slider {
+    background-color: hx-white(0.85);
+  }
+
+  // Light mode: the off knob gets a 1px border_emphasis hairline (drawn as a ring so the
+  // knob keeps its 12px box).
+  @if settings.$variant == light {
+    &:not(:checked) slider {
+      box-shadow: 0 0 0 1px hx(border_emphasis);
+    }
+    &:not(:checked):disabled slider {
+      box-shadow: 0 0 0 1px hx-alpha(border_emphasis, 0.5);
+    }
+  }
+}

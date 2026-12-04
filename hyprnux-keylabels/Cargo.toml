@@ -1,0 +1,23 @@
+[package]
+name = "hyprnux-keylabels"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "What a physical key (`code:NN`) prints in the keyboard layout Hyprland binds by"
+publish = false
+
+[dependencies]
+# libxkbcommon, opened at run time (dlopen). The same crate and version
+# winit already pulls into the Settings tree, so using this crate there adds
+# no new one; a computer without the library gets an `Error`, not a crash.
+xkbcommon-dl = "0.4.2"
+# Hyprland's `getoption -j` answers. Already in the Settings tree.
+serde_json = "1.0"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

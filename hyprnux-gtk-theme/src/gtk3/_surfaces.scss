@@ -1,0 +1,301 @@
+// Surfaces (elevation tiers)
+//
+// Window background (Base), header bar / toolbar / sidebar (Thin), content views and
+// cards (Regular, radius medium, 1px border_subtle edge), dialogs (Thick, radius
+// large). Separation comes from density, never opaque fills. Sidebar recess: hyprnux-ui
+// ships a flat black tint layer over the Thin fill (8% dark / 6% light), not a shadow.
+//
+// Deliberate GTK deviation: hyprnux-ui's Thin surfaces have no edge, but the header bar,
+// action bar and search bar keep a border_subtle line, since GTK content below a bar is
+// not a card and would otherwise run into it.
+//
+// Generic selectors only, no per-app rules. Selectors to start from:
+// `window.background`, `.background`, `headerbar`, `toolbar`, `.sidebar`,
+// `.navigation-sidebar`, `placessidebar`, `.view`, `textview text`, `treeview`,
+// `iconview`, `list.boxed-list`, `.card`, `dialog`, `messagedialog`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// How the tiers arrive: `_named-colors.scss` maps adw-gtk3's window_bg_color to Base,
+// headerbar/sidebar to Thin, view/card to Regular, dialog to Thick and popover to the
+// opaque color, so every upstream rule that reads those names already paints the right
+// tier. This partial only fixes what the names cannot: the places where upstream paints
+// a tint twice, stacks a tint on a tint, or uses another color than the tier's.
+
+@use 'settings';
+@use 'hx' as *;
+@use 'tokens';
+
+$_medium: tokens.$radius-medium;
+$_large: tokens.$radius-large;
+$_recess: image(#{hx-shadow(hx-by-mode(0.08, 0.06))});
+// The Thick border: the midpoint of border_subtle and border_emphasis.
+$_thick-edge: hx-mix(border_subtle, hx(border_emphasis), 50%);
+
+// --- Base: the window ---------------------------------------------------------------
+// `.background` (upstream) already reads @window_bg_color = Base. Dialogs are Thick.
+window.dialog,
+messagedialog,
+filechooser {
+  background-color: hx(surface_thick);
+}
+
+// Dialogs are rounded at the large radius. The decoration draws the client-side
+// shadow and outline, the window node the bottom corners.
+window.dialog.csd,
+messagedialog.csd.background {
+  border-bottom-left-radius: $_large;
+  border-bottom-right-radius: $_large;
+}
+
+window.dialog.csd decoration,
+messagedialog.csd decoration {
+  border-radius: $_large;
+  // Overlay elevation: 0 16px 48px black 40%, plus the Thick edge.
+  box-shadow: 0 16px 48px hx-shadow(0.4), 0 0 0 1px $_thick-edge;
+}
+
+messagedialog {
+  .titlebar,
+  .titlebar:backdrop {
+    background-color: transparent;
+    border-top-left-radius: $_large;
+    border-top-right-radius: $_large;
+  }
+}
+
+// --- Thin: header bar, toolbars, sidebars ---------------------------------------------
+// Upstream paints the header bar as `background: <color> linear-gradient(<color>,
+// <color>)`, which lays a translucent tint on itself and doubles its density.
+headerbar,
+.titlebar {
+  background-color: hx(surface_thin);
+  background-image: none;
+}
+
+headerbar {
+  min-height: 40px;
+  border-bottom-color: hx(border_subtle);
+  // Upstream's second shadow line under the bar; the 1px border_subtle edge is enough.
+  box-shadow: none;
+}
+
+// GTK3 paints the window's Base only below the titlebar, where GTK4 paints it under
+// the header bar too: the titlebar lays its own Base under the Thin tint, so it is as
+// frosted as GTK4's. A titlebar box splitting into several header bars stays clear
+// (upstream), each header bar carries the layers.
+window.csd > headerbar.titlebar:not(.selection-mode),
+window.csd > .titlebar headerbar:not(.selection-mode) {
+  &,
+  &:backdrop {
+    background-color: hx(surface_base);
+    background-image: image(hx(surface_thin));
+  }
+}
+
+toolbar,
+.toolbar,
+.primary-toolbar,
+.inline-toolbar,
+searchbar > revealer > box,
+.location-bar,
+actionbar > revealer > box,
+menubar,
+.menubar {
+  background-color: hx(surface_thin);
+  background-image: none;
+}
+
+// Only the tier below a window edge needs a rule: the toolbar's own edge.
+actionbar > revealer > box {
+  border-top-color: hx(border_subtle);
+}
+
+.inline-toolbar,
+searchbar > revealer > box,
+.location-bar {
+  border-color: hx(border_subtle);
+}
+
+.sidebar,
+.navigation-sidebar,
+stacksidebar {
+  background-color: hx(surface_thin);
+  background-image: none;
+}
+
+// A list inside a sidebar (GtkPlacesSidebar, GtkStackSidebar, file managers) takes the
+// sidebar's tint instead of adding its own.
+.sidebar list,
+.sidebar .view,
+.sidebar viewport,
+.sidebar scrolledwindow,
+.navigation-sidebar list,
+placessidebar list,
+placessidebar viewport,
+stacksidebar list {
+  background-color: transparent;
+  background-image: none;
+}
+
+// The sidebar recess: a flat black tint over the Thin fill.
+.sidebar,
+.navigation-sidebar,
+stacksidebar,
+placessidebar {
+  background-image: $_recess;
+}
+
+// A sidebar inside a sidebar-classed container is not a second tier.
+.sidebar .sidebar,
+.sidebar .navigation-sidebar,
+.navigation-sidebar .sidebar {
+  background-color: transparent;
+  background-image: none;
+}
+
+separator {
+  background-color: hx(border_subtle);
+  background-image: none;
+}
+
+paned > separator {
+  background-image: image(#{hx(border_subtle)});
+}
+
+// --- Regular: content views and cards --------------------------------------------------
+// A view reads as a rounded card: Regular tint, medium radius, a 1px border_subtle edge.
+//
+// The card is painted by the container that frames the view: a framed scroller
+// (`scrolledwindow.frame`, what GTK3 apps get from shadow-type "in") or a GtkFrame. It
+// carries the tint, the edge and the radius; the views, viewports and lists inside it are
+// transparent, or the tint would be applied twice. Painting the edge on the view itself
+// does not work: GtkTreeView draws rows and header into child windows that cover an inset
+// ring. GTK3 cannot clip children to a rounded shape, so a tree's selected rows stay
+// square at the corners (a couple of px of overhang at most); text views and icon views
+// have no fill of their own and round properly.
+//
+// Selectors inside the card use the descendant combinator, never `>`: GtkTreeView and
+// GtkIconView paint their rows through nested nodes of the same name (`treeview.view`
+// inside `treeview.view`), so `scrolledwindow > treeview` never matches what is drawn.
+// Never a radius on a tree view either: it would round every row.
+scrolledwindow.frame:not(.sidebar):not(.navigation-sidebar),
+frame > border:not(.flat) {
+  background-color: hx(surface_regular);
+  background-clip: padding-box;
+  border: 1px solid hx(border_subtle);
+  border-radius: $_medium;
+  -gtk-outline-radius: $_medium;
+}
+
+// A framed scroller that holds a sidebar list is part of the sidebar, not a card.
+scrolledwindow.frame.sidebar,
+scrolledwindow.frame.navigation-sidebar,
+.sidebar scrolledwindow.frame,
+.navigation-sidebar scrolledwindow.frame,
+placessidebar scrolledwindow.frame {
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: 0;
+}
+
+// What a card holds. The selected and hovered states keep their fills
+// (`_lists-selection.scss`), so they are excluded here.
+scrolledwindow.frame .view:not(:selected):not(:hover),
+scrolledwindow.frame iconview:not(:selected):not(:hover),
+scrolledwindow.frame treeview:not(:selected):not(:hover),
+scrolledwindow.frame textview,
+scrolledwindow.frame textview text,
+scrolledwindow.frame viewport,
+scrolledwindow.frame list:not(.boxed-list):not(.content),
+frame .view:not(:selected):not(:hover),
+frame iconview:not(:selected):not(:hover),
+frame treeview:not(:selected):not(:hover),
+frame textview,
+frame textview text,
+frame viewport {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+// A scroller without a frame (shadow-type "none") that holds a view: the view is the
+// card, with an inset ring for the edge (not a border: GtkTreeView reads its tree-line and
+// grid-line colors from `border-left-color` and `border-top-color`). Only where the
+// child node is the widget's own (text views); trees and icon views have no ring.
+scrolledwindow:not(.frame) > textview {
+  border-radius: $_medium;
+  -gtk-outline-radius: $_medium;
+  box-shadow: inset 0 0 0 1px hx(border_subtle);
+}
+
+// GtkIconView paints every item's background with its own `.cell` node: on top of a view
+// that is already the card it would tint twice and show a box per item.
+iconview .cell:not(:selected):not(:hover) {
+  background-color: transparent;
+  background-image: none;
+}
+
+// The GtkTextView draws the tint on `textview`, and again on `text` (upstream extends
+// `%view` on both): once is enough, and it is what lets the corners stay round.
+textview text,
+textview.view text {
+  background-color: transparent;
+}
+
+textview border {
+  background-color: hx-alpha(hover, 0.5);
+}
+
+// Lists nested in a card or a view are not a second tier. (Not `.view .view`: GtkTreeView
+// paints its rows through nested `.view` nodes, which must keep the tint.)
+viewport.view > list,
+viewport.view > box,
+.view list,
+.card list,
+list.boxed-list list,
+list list {
+  background-color: transparent;
+}
+
+// Popovers and menus are opaque themselves, so what they hold is transparent. Popup
+// windows (completion lists, combo lists) have no fill of their own: their views take
+// the popup color, or the app content would show through.
+popover .view,
+popover list,
+popover viewport,
+popover treeview.view {
+  background-color: transparent;
+}
+
+.popup .view,
+.popup treeview.view,
+.popup list {
+  background-color: hx(surface_popup);
+}
+
+// Cards: `.card` (libhandy, GNOME apps) and boxed lists. A `.card` is borderless in
+// hyprnux-ui; grouped (boxed) lists keep the edge.
+.card,
+list.boxed-list,
+list.content,
+list.view.frame,
+frame > border {
+  border: 1px solid hx(border_subtle);
+  border-radius: $_medium;
+  -gtk-outline-radius: $_medium;
+  background-clip: padding-box;
+}
+
+.card,
+list.boxed-list,
+list.content,
+list.view.frame {
+  background-color: hx(surface_regular);
+  color: hx(text_primary);
+}
+
+.card {
+  border-color: transparent;
+}

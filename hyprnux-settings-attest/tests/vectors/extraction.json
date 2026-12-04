@@ -1,0 +1,1510 @@
+{
+  "corpus": [
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:shell",
+            "right": "shared"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux-shell/config.json"
+        ]
+      },
+      "manifest": "corpus/hyprnux-shell/security.json",
+      "name": "hyprnux-shell/security.json"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:shell",
+            "right": "shared"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux-shell/config.json"
+        ]
+      },
+      "manifest": "corpus/hyprnux-shell/osd.json",
+      "name": "hyprnux-shell/osd.json"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:avahi",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:avahi/applyHostName",
+            "right": "elevated"
+          }
+        ],
+        "requires": [],
+        "writes": []
+      },
+      "manifest": "corpus/hyprnux-settings/upstream/avahi.json",
+      "name": "hyprnux-settings/upstream/avahi.json"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "elevated:store:system-time",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "elevated:store:time-servers",
+            "right": "elevated"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "/etc/hyprnux/chrony.d/sources.conf"
+        ]
+      },
+      "manifest": "corpus/hyprnux-settings/upstream/chrony.json",
+      "name": "hyprnux-settings/upstream/chrony.json"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "elevated:store:firewall",
+            "right": "elevated"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "/etc/hyprnux/firewall.d/hyprnux-settings.nft"
+        ]
+      },
+      "manifest": "corpus/hyprnux-settings/upstream/nftables.json",
+      "name": "hyprnux-settings/upstream/nftables.json"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "elevated:file:/etc/hyprnux-login/login.json",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "elevated:image:/usr/share/backgrounds/hyprnux-login",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "elevated:image:/usr/share/hyprnux/logos",
+            "right": "elevated"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "source:loginScreen",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:loginScreen/replace",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:loginScreen/restore",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [
+              "confirm"
+            ],
+            "ref": "source:loginScreen/turnOff",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:loginScreen/turnOn",
+            "right": "elevated"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "/etc/hyprnux-login/login.json",
+          "/usr/share/backgrounds/hyprnux-login",
+          "/usr/share/hyprnux/logos"
+        ]
+      },
+      "manifest": "corpus/hyprnux-login/page.json",
+      "name": "hyprnux-login/page.json"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:avahi",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:avahi/turnOn",
+            "right": "elevated"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "source:petActions",
+            "right": "account"
+          },
+          {
+            "class": "user",
+            "flags": [
+              "confirm"
+            ],
+            "ref": "source:petActions/reset",
+            "right": "account"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:shell",
+            "right": "shared"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux-shell/config.json"
+        ]
+      },
+      "manifest": "corpus/hyprnux-pets/pets.json",
+      "name": "hyprnux-pets/pets.json"
+    },
+    {
+      "capabilities": {
+        "class": "system",
+        "items": [
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "source:network",
+            "right": "account"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:network/details",
+            "right": "account"
+          },
+          {
+            "class": "system",
+            "flags": [
+              "confirm"
+            ],
+            "ref": "source:network/forget",
+            "right": "system"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "source:network/import",
+            "right": "system"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:network/import-setup",
+            "right": "account"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "source:network/secret",
+            "right": "system"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "source:network/toggle",
+            "right": "system"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "source:network/wireguard",
+            "right": "system"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:network/wireguard-setup",
+            "right": "account"
+          }
+        ],
+        "requires": [],
+        "writes": []
+      },
+      "manifest": "corpus/hyprnux-settings/network/vpn.json",
+      "name": "hyprnux-settings/network/vpn.json"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "elevated:store:system-locale",
+            "right": "elevated"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "source:locale",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:locale/installRegion",
+            "right": "elevated"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:shell",
+            "right": "shared"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "/etc/locale.conf",
+          "~/.config/hyprnux-shell/config.json"
+        ]
+      },
+      "manifest": "corpus/hyprnux-settings/language.json",
+      "name": "hyprnux-settings/language.json"
+    },
+    {
+      "capabilities": {
+        "class": "system",
+        "items": [
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "elevated:store:system-keyboard",
+            "right": "elevated"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "/etc/X11/xorg.conf.d/00-keyboard.conf"
+        ]
+      },
+      "manifest": "corpus/hyprnux-settings/keyboard/layout.json",
+      "name": "hyprnux-settings/keyboard/layout.json"
+    }
+  ],
+  "synthetic": [
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hypr/custom/keys.conf",
+            "right": "account"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hypr/custom/keys.conf"
+        ]
+      },
+      "manifest": {
+        "configFile": "~/.config/hypr/custom/keys.conf",
+        "configFormat": "hyprland",
+        "id": "kb",
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "a",
+                "type": "toggle"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "a config file of another format needs account"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/other/kb.json",
+            "right": "account"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/other/kb.json"
+        ]
+      },
+      "manifest": {
+        "configFile": "~/.config/hyprnux/other/kb.json",
+        "id": "kb",
+        "sections": []
+      },
+      "name": "a JSON file outside the page's folder needs account"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/p/p.json",
+            "right": "own"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "policy:/etc/hyprnux/p.json",
+            "right": "policy"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "policy:/usr/lib/hyprnux/p.json",
+            "right": "policy"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/p/p.json"
+        ]
+      },
+      "manifest": {
+        "configFile": "~/.config/hyprnux/p/p.json",
+        "id": "p",
+        "policyFile": [
+          "/etc/hyprnux/p.json",
+          "/usr/lib/hyprnux/p.json"
+        ],
+        "sections": []
+      },
+      "name": "policyFile"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "elevated:file:/etc/hyprnux-login/login.json",
+            "right": "elevated"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "/etc/hyprnux-login/login.json"
+        ]
+      },
+      "manifest": {
+        "configFile": "/etc/hyprnux-login/login.json",
+        "elevated": true,
+        "id": "login",
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "a",
+                "type": "toggle"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "an elevated page on a closed file"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "elevated:image:/usr/share/backgrounds/hyprnux-login",
+            "right": "elevated"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/login/l.json",
+            "right": "own"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "/usr/share/backgrounds/hyprnux-login",
+          "~/.config/hyprnux/login/l.json"
+        ]
+      },
+      "manifest": {
+        "configFile": "~/.config/hyprnux/login/l.json",
+        "id": "login",
+        "sections": [
+          {
+            "controls": [
+              {
+                "into": "/usr/share/backgrounds/hyprnux-login",
+                "key": "bg",
+                "type": "image_import"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "an image import into a closed folder, in the page's own file"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "elevated:store:firewall",
+            "right": "elevated"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "elevated:store:system-keyboard",
+            "right": "elevated"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "elevated:store:system-locale",
+            "right": "elevated"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "elevated:store:system-time",
+            "right": "elevated"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "/etc/X11/xorg.conf.d/00-keyboard.conf",
+          "/etc/hyprnux/firewall.d/hyprnux-settings.nft",
+          "/etc/locale.conf"
+        ]
+      },
+      "manifest": {
+        "id": "region",
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "LANG",
+                "type": "dropdown"
+              }
+            ],
+            "store": "system-locale"
+          },
+          {
+            "controls": [
+              {
+                "key": "layout",
+                "type": "dropdown"
+              }
+            ],
+            "store": "system-keyboard"
+          },
+          {
+            "controls": [
+              {
+                "key": "ntp",
+                "type": "toggle"
+              }
+            ],
+            "store": "system-time"
+          },
+          {
+            "controls": [
+              {
+                "key": "on",
+                "type": "toggle"
+              }
+            ],
+            "store": "firewall"
+          },
+          {
+            "controls": [
+              {
+                "key": "x",
+                "type": "info"
+              },
+              {
+                "key": "y",
+                "type": "toggle"
+              }
+            ],
+            "store": "login-status"
+          }
+        ]
+      },
+      "name": "system stores"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "extends:bar",
+            "right": "extend"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:shell",
+            "right": "shared"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux-shell/config.json"
+        ]
+      },
+      "manifest": {
+        "extends": "bar",
+        "id": "bar-extra",
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "bar.x",
+                "type": "toggle"
+              }
+            ],
+            "into": "Items"
+          }
+        ]
+      },
+      "name": "an extension writes the shell store by default"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:appearance",
+            "right": "shared"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/appearance.json"
+        ]
+      },
+      "manifest": {
+        "id": "b",
+        "sections": [
+          {
+            "controls": [
+              {
+                "elevated": true,
+                "key": "reset",
+                "type": "button"
+              }
+            ],
+            "store": "appearance"
+          }
+        ]
+      },
+      "name": "an elevated flag on an action or a button control does not elevate its store"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "elevated:appearance-system",
+            "right": "elevated"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "/etc/hyprnux/appearance.json"
+        ]
+      },
+      "manifest": {
+        "id": "b",
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "a",
+                "type": "toggle"
+              }
+            ],
+            "elevated": true,
+            "store": "appearance"
+          }
+        ]
+      },
+      "name": "an elevated section elevates its controls"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/o/o.json",
+            "right": "own"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "preview:osd",
+            "right": "shellIpc"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/o/o.json"
+        ]
+      },
+      "manifest": {
+        "configFile": "~/.config/hyprnux/o/o.json",
+        "id": "o",
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "v",
+                "preview": "osd",
+                "type": "slider"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "a slider preview"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/i/i.json",
+            "right": "own"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "source:locale",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:locale/installRegion",
+            "right": "elevated"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "source:repositories",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:repositories/install",
+            "right": "elevated"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/i/i.json"
+        ]
+      },
+      "manifest": {
+        "configFile": "~/.config/hyprnux/i/i.json",
+        "id": "i",
+        "sections": [
+          {
+            "controls": [
+              {
+                "action": {
+                  "id": "install",
+                  "label": "Install",
+                  "source": "repositories"
+                },
+                "key": "k",
+                "type": "info"
+              },
+              {
+                "action": {
+                  "id": "installRegion",
+                  "label": "Fix"
+                },
+                "key": "status",
+                "source": "locale",
+                "type": "info"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "an info button on its own source and on its control's"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/f/f.json",
+            "right": "own"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:outputs",
+            "right": "own"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:outputs/details",
+            "right": "own"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/f/f.json"
+        ]
+      },
+      "manifest": {
+        "configFile": "~/.config/hyprnux/f/f.json",
+        "id": "f",
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "font",
+                "optionsFrom": {
+                  "key": "families",
+                  "source": "fonts"
+                },
+                "type": "dropdown"
+              },
+              {
+                "key": "monitors",
+                "onSelect": "details",
+                "source": "outputs",
+                "type": "list"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "a source that writes nothing: own and readOnly"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "source:keybinds",
+            "right": "account"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "source:keybinds/add",
+            "right": "account"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:appearance",
+            "right": "shared"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:hyprland",
+            "right": "shared"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:special-workspaces",
+            "right": "shared"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/appearance.json",
+          "~/.config/hyprnux/hyprland.json",
+          "~/.config/hyprnux/special-workspaces.json"
+        ]
+      },
+      "manifest": {
+        "id": "w",
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "bar.layout",
+                "store": "appearance",
+                "type": "widget_layout",
+                "widgets": [
+                  {
+                    "config": [
+                      {
+                        "key": "seconds",
+                        "store": "hyprland",
+                        "type": "toggle"
+                      }
+                    ],
+                    "id": "clock",
+                    "label": "Clock"
+                  }
+                ]
+              },
+              {
+                "key": "m",
+                "store": "special-workspaces",
+                "subControls": [
+                  {
+                    "key": "on",
+                    "type": "toggle"
+                  }
+                ],
+                "type": "override_map"
+              },
+              {
+                "detailSections": [
+                  {
+                    "controls": [
+                      {
+                        "key": "name",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ],
+                "forms": {
+                  "add": {
+                    "controls": [
+                      {
+                        "key": "keys",
+                        "type": "keybind"
+                      }
+                    ]
+                  }
+                },
+                "key": "shortcuts",
+                "source": "keybinds",
+                "type": "list"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "widget configs and entry controls write, form and record fields do not"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "store:shell",
+            "right": "shared"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux-shell/config.json"
+        ]
+      },
+      "manifest": {
+        "id": "c",
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "a",
+                "type": "accel_curve"
+              }
+            ],
+            "store": "hyprland"
+          },
+          {
+            "controls": [
+              {
+                "editor": true,
+                "key": "b",
+                "type": "accel_curve"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "an accel curve writes only as an editor"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/u/u.json",
+            "right": "own"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "source:users",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:users/admin",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:users/bind",
+            "right": "elevated"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:users/create-setup",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [
+              "confirm"
+            ],
+            "ref": "source:users/delete",
+            "right": "elevated"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:users/details",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:users/fix",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [
+              "deepLink"
+            ],
+            "ref": "source:users/lock",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [
+              "onShow"
+            ],
+            "ref": "source:users/refresh",
+            "right": "elevated"
+          },
+          {
+            "class": "root",
+            "flags": [],
+            "ref": "source:users/shell",
+            "right": "elevated"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:users/show",
+            "right": "account"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "source:users/sign-out",
+            "right": "system"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/u/u.json"
+        ]
+      },
+      "manifest": {
+        "configFile": "~/.config/hyprnux/u/u.json",
+        "id": "u",
+        "sections": [
+          {
+            "controls": [
+              {
+                "attention": {
+                  "action": "fix",
+                  "headerText": "h",
+                  "searchFacet": "f",
+                  "searchLabel": "l"
+                },
+                "detailActions": [
+                  {
+                    "deepLink": true,
+                    "id": "lock",
+                    "label": "L"
+                  }
+                ],
+                "footer": [
+                  {
+                    "action": "sign-out",
+                    "label": "Out"
+                  }
+                ],
+                "forms": {
+                  "create-setup": {
+                    "controls": [],
+                    "submitLabel": "OK"
+                  }
+                },
+                "itemActions": [
+                  {
+                    "id": "details",
+                    "label": "D"
+                  },
+                  {
+                    "confirm": {
+                      "body": "b",
+                      "confirmLabel": "c",
+                      "title": "t"
+                    },
+                    "id": "delete",
+                    "label": "X"
+                  }
+                ],
+                "itemSelect": {
+                  "action": "shell"
+                },
+                "itemShortcut": {
+                  "action": "bind"
+                },
+                "itemToggle": {
+                  "action": "admin"
+                },
+                "key": "accounts",
+                "onSelect": "show",
+                "onShow": "refresh",
+                "source": "users",
+                "type": "list"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "every source action position"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/s/s.json",
+            "right": "own"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:keyboard",
+            "right": "own"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/s/s.json"
+        ]
+      },
+      "manifest": {
+        "configFile": "~/.config/hyprnux/s/s.json",
+        "id": "s",
+        "sections": [
+          {
+            "controls": [
+              {
+                "id": "copy",
+                "set": {
+                  "layout": "session.layout"
+                },
+                "source": "keyboard",
+                "type": "action"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "an action control with set writes nothing itself"
+    },
+    {
+      "capabilities": {
+        "class": "root",
+        "items": [
+          {
+            "class": "system",
+            "flags": [
+              "confirm",
+              "deepLink"
+            ],
+            "ref": "action:call",
+            "right": "system"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "action:edit",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [
+              "confirm"
+            ],
+            "ref": "action:editRoot",
+            "right": "root"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "action:ext",
+            "right": "exec"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "action:ipc",
+            "right": "shellIpc"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "action:ping",
+            "right": "account"
+          },
+          {
+            "class": "root",
+            "flags": [
+              "confirm"
+            ],
+            "ref": "action:pw",
+            "right": "root"
+          },
+          {
+            "class": "root",
+            "flags": [
+              "confirm"
+            ],
+            "ref": "action:unit",
+            "right": "root"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "action:userUnit",
+            "right": "exec"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/x/x.json",
+            "right": "own"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "provider:myfmt",
+            "right": "exec"
+          },
+          {
+            "class": "system",
+            "flags": [],
+            "ref": "source:network",
+            "right": "account"
+          }
+        ],
+        "requires": [
+          "actions@1",
+          "component:users.password@1",
+          "providers@1",
+          "root@1"
+        ],
+        "writes": [
+          "/etc/x.ini",
+          "~/.config/hyprnux/x/x.json",
+          "~/.config/x/x.ini",
+          "~/.config/x/x.my"
+        ]
+      },
+      "manifest": {
+        "actions": {
+          "call": {
+            "confirm": {},
+            "label": "Call",
+            "polkitProbe": "a.b.c",
+            "run": {
+              "bus": "system",
+              "dest": "a.b",
+              "interface": "a.b",
+              "kind": "dbus",
+              "member": "Set",
+              "path": "/"
+            }
+          },
+          "edit": {
+            "label": "E",
+            "run": {
+              "edits": [],
+              "kind": "provider",
+              "provider": "ini",
+              "target": "~/.config/x/x.ini"
+            }
+          },
+          "editRoot": {
+            "as": "root",
+            "confirm": {},
+            "label": "R",
+            "run": {
+              "edits": [],
+              "kind": "provider",
+              "provider": "ini",
+              "target": "/etc/x.ini"
+            }
+          },
+          "ext": {
+            "label": "P",
+            "run": {
+              "edits": [],
+              "kind": "provider",
+              "provider": "myfmt",
+              "target": "~/.config/x/x.my"
+            }
+          },
+          "ipc": {
+            "label": "I",
+            "run": {
+              "kind": "shellIpc",
+              "target": "bar",
+              "verb": "identify"
+            }
+          },
+          "ping": {
+            "label": "Ping",
+            "run": {
+              "bus": "system",
+              "dest": "a.b",
+              "interface": "org.freedesktop.DBus.Peer",
+              "kind": "dbus",
+              "member": "Ping",
+              "path": "/"
+            }
+          },
+          "pw": {
+            "confirm": {},
+            "label": "Password",
+            "run": {
+              "component": "users.password@1",
+              "kind": "component"
+            }
+          },
+          "unit": {
+            "as": "root",
+            "confirm": {},
+            "label": "U",
+            "run": {
+              "kind": "systemdUnit",
+              "op": "restart",
+              "scope": "system",
+              "unit": "x.service"
+            }
+          },
+          "userUnit": {
+            "after": [
+              {
+                "kind": "shellIpc",
+                "target": "bar",
+                "verb": "identify"
+              }
+            ],
+            "label": "UU",
+            "run": {
+              "kind": "systemdUnit",
+              "op": "restart",
+              "scope": "user",
+              "unit": "x.service"
+            }
+          }
+        },
+        "app": "com.example.x",
+        "configFile": "~/.config/hyprnux/x/x.json",
+        "id": "x",
+        "providers": {
+          "myfmt": {
+            "exec": "bin/p",
+            "protocol": 1,
+            "sha256": "0"
+          }
+        },
+        "schemaVersion": 1,
+        "sections": [
+          {
+            "controls": [
+              {
+                "itemActions": [
+                  {
+                    "deepLink": true,
+                    "id": "@call",
+                    "label": "C"
+                  }
+                ],
+                "key": "n",
+                "source": "network",
+                "type": "list"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "v1 executors and their writes"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/cam/tuning.conf",
+            "right": "account"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "provider:camfmt",
+            "right": "exec"
+          }
+        ],
+        "requires": [
+          "provider-choices@1",
+          "providers@1"
+        ],
+        "writes": [
+          "~/.config/cam/tuning.conf"
+        ]
+      },
+      "manifest": {
+        "app": "com.example.cam",
+        "configFile": "~/.config/cam/tuning.conf",
+        "configFormat": "camfmt",
+        "id": "cam",
+        "providers": {
+          "camfmt": {
+            "exec": "bin/p",
+            "protocol": 1,
+            "sha256": "0"
+          }
+        },
+        "schemaVersion": 1,
+        "sections": [
+          {
+            "controls": [
+              {
+                "key": "preset",
+                "optionsFrom": {
+                  "key": "preset",
+                  "source": "provider"
+                },
+                "type": "dropdown"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "a dropdown listing its own provider's choices requires provider-choices"
+    }
+  ]
+}

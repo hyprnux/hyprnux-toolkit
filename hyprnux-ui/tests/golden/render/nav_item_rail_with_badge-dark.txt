@@ -1,0 +1,88 @@
+# inputs sha256: fixture=d9d2d9f6341916c2572e7310edf049b0dc1f18e361ae3def5f058eabc28fd639 fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of nav_item_rail_with_badge, dark theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== nav_item_rail_with_badge(ArrowsClockwise, "Updates", active false, Some(Count(3)))
+room 72x200
+layout
+  0,0 56x51
+    0,0 56x51
+      6.07,8 43.87x35
+        18,8 20x20
+          18,8 20x20
+          30,0 14.59x16
+            30,0 14.59x16
+              30,0 14.59x16
+                34,2.5 6.59x11
+        6.07,32 43.87x11
+operations
+  text "\u{e094}" 18,8 20x20
+  text "Updates" 6.07,32 43.87x11
+  tab stop 0,0 56x51
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 30,0 14.59x16 fill #1f57c7ff radius 8,8,8,8
+    text ["\u{e094}"] at 18,8 ink #d1d1deff font "Phosphor" Normal size 20 min 20x20
+    text ["3"] at 34,2.5 ink #ffffffff font "DM Sans" Semibold size 11 min 6.59x11
+    text ["Updates"] at 6.07,32 ink #d1d1deff font "DM Sans" Medium size 11 min 43.87x11
+== nav_item_rail_with_badge(Database, "Repositories", active true, Some(Count(120)))
+room 72x200
+layout
+  0,0 56x51
+    0,0 56x51
+      0,8 56x35
+        18,8 20x20
+          18,8 20x20
+          30,0 28.21x16
+            30,0 28.21x16
+              30,0 28.21x16
+                34,2.5 20.21x11
+        0,32 56x11
+operations
+  text "\u{e1de}" 18,8 20x20
+  text "Repositories" 0,32 56x11
+  tab stop 0,0 56x51
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 0,0 56x51 fill #1f57c72e radius 12,12,12,12
+    quad 30,0 28.21x16 fill #1f57c7ff radius 8,8,8,8
+    text ["\u{e1de}"] at 18,8 ink #f5f5faff font "Phosphor" Normal size 20 min 20x20
+    text ["99+"] at 34,2.5 ink #ffffffff font "DM Sans" Semibold size 11 min 20.21x11
+    text ["Repositories"] at -4.48,32 ink #f5f5faff font "DM Sans" Medium size 11 min 64.97x11
+== nav_item_rail_with_badge(Compass, "Discover", active false, Some(Text("New")))
+room 72x200
+layout
+  0,0 56x51
+    0,0 56x51
+      5.25,8 45.51x35
+        18,8 20x20
+          18,8 20x20
+          30,0 31.24x16
+            30,0 31.24x16
+              30,0 31.24x16
+                34,2.5 23.24x11
+        5.25,32 45.51x11
+operations
+  text "\u{e1c8}" 18,8 20x20
+  text "Discover" 5.25,32 45.51x11
+  tab stop 0,0 56x51
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 30,0 31.24x16 fill #343442ff radius 8,8,8,8
+    text ["\u{e1c8}"] at 18,8 ink #d1d1deff font "Phosphor" Normal size 20 min 20x20
+    text ["New"] at 34,2.5 ink #f5f5faff font "DM Sans" Semibold size 11 min 23.24x11
+    text ["Discover"] at 5.25,32 ink #d1d1deff font "DM Sans" Medium size 11 min 45.51x11
+== nav_item_rail_with_badge(House, "Home", active false, None)
+room 72x200
+layout
+  0,0 56x51
+    0,0 56x51
+      12.73,8 30.54x35
+        18,8 20x20
+        12.73,32 30.54x11
+operations
+  text "\u{e2c2}" 18,8 20x20
+  text "Home" 12.73,32 30.54x11
+  tab stop 0,0 56x51
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e2c2}"] at 18,8 ink #d1d1deff font "Phosphor" Normal size 20 min 20x20
+    text ["Home"] at 12.73,32 ink #d1d1deff font "DM Sans" Medium size 11 min 30.54x11

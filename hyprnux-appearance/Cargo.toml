@@ -1,0 +1,35 @@
+[package]
+name = "hyprnux-appearance"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "Pure appearance model for Hyprnux — appearance.json cascade, day/night theme resolution, glass data model. No iced, no UI toolkit."
+
+[lib]
+name = "hyprnux_appearance"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Nothing below is built for Windows, where this crate reads and writes no file: only its embedded defaults apply.
+
+[target.'cfg(unix)'.dependencies]
+# `xdg`'s passwd home lookup; `appearance::daynight::SystemClock` (Linux) — `libc::localtime_r`/`mktime` against the
+# process's own timezone, DST-aware; `file_watch`'s `poll(2)` (Linux).
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# `file_watch`: raw inotify, without its async `stream` feature.
+inotify = { version = "0.11", default-features = false }
+
+[features]
+# `testing`: scratch folders and writes for inotify watch tests. Turned on
+# in dev-dependencies only, never in a build that ships.
+test-support = []
+# TEST ONLY. `test_data`: the path of `src`, for other crates' tests; not
+# `test-support`'s helpers. Turned on in dev-dependencies only, never in a
+# build that ships (Hyprnux's packaging checks this).
+test-data = []

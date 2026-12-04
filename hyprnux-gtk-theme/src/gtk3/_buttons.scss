@@ -1,0 +1,366 @@
+// Family 1: buttons
+//
+// Radius medium, height 36 (small 24). Default = Regular-tier tint + 1px
+// border_subtle (border_emphasis on hover/press); suggested = accent_strong fill, on_accent text; destructive = danger
+// fill; flat/toolbar = transparent until hover.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `button`,
+// `button.suggested-action`, `button.destructive-action`, `button.flat`, `toolbar
+// button`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Specificity: adw-gtk3 styles buttons through many contexts (header bars, popovers,
+// lists, dialogs) with chained selectors and GTK3 has no cascade layers. Selectors
+// below carry `hx-up(n)` (n x `:not(.hx-)`, see `_hx.scss`) so one generic rule wins
+// over all of them. The weights are ordered: default < suggested/destructive < flat, so
+// a flat suggested button is flat, and the header bar exceptions are above all three.
+// Families that restyle buttons of their own (spin buttons, scrollbars, tabs, table
+// headers, window controls) come later in `_theme.scss` and out-weigh the default.
+
+@use 'hx' as *;
+@use 'tokens';
+
+$_r: tokens.$radius-medium;
+// The focus ring sits 2px outside the control (`_focus-motion.scss`), so it follows a
+// radius 2px larger.
+$_ring-r: $_r + 2px;
+
+// The three kinds of "default" look. States are relative to the fill: hover and pressed
+// are overlays painted over it (`hx-overlay`), so they work on any fill and both modes.
+@mixin _fill {
+  color: hx(text_primary);
+  background-color: hx(surface_regular);
+  background-image: none;
+  border-color: hx(border_subtle);
+  box-shadow: none;
+  text-shadow: none;
+
+  // hyprnux-ui: hover 6% toward white (dark) / black (light), pressed 8% toward black
+  // in both modes (pressed_overlay would lighten in dark mode).
+  &:hover {
+    background-image: hx-lift(0.06);
+    border-color: hx(border_emphasis);
+  }
+  &:active {
+    background-image: image(#{hx-shadow(0.08)});
+    border-color: hx(border_emphasis);
+  }
+  // A toggled button is an accent container, like a selected list row.
+  &:checked {
+    background-color: hx(accent_container);
+    background-image: none;
+  }
+  &:checked:hover {
+    background-image: hx-overlay(hover);
+  }
+  &:checked:active {
+    background-image: hx-overlay(pressed);
+  }
+  // An unfocused window keeps its text, as in GTK4 and hyprnux-ui.
+  &:backdrop {
+    color: hx(text_primary);
+  }
+  &:disabled {
+    color: hx(text_disabled);
+    background-color: hx-alpha(surface_regular, 0.6);
+    background-image: none;
+    border-color: hx(border_subtle);
+  }
+  &:disabled:checked {
+    background-color: hx-alpha(accent_container, 0.5);
+  }
+}
+
+@mixin _flat {
+  color: hx(text_primary);
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+  text-shadow: none;
+
+  &:hover {
+    background-color: hx(hover);
+    background-image: none;
+  }
+  &:active {
+    background-color: hx(pressed);
+    background-image: none;
+  }
+  &:checked {
+    background-color: hx(accent_container);
+    background-image: none;
+  }
+  &:checked:hover {
+    background-image: hx-overlay(hover);
+  }
+  &:checked:active {
+    background-image: hx-overlay(pressed);
+  }
+  // An unfocused window keeps its text, as in GTK4 and hyprnux-ui.
+  &:backdrop {
+    color: hx(text_primary);
+  }
+  &:disabled {
+    color: hx(text_disabled);
+    background-color: transparent;
+    background-image: none;
+  }
+  &:disabled:checked {
+    background-color: hx-alpha(accent_container, 0.5);
+  }
+}
+
+// A secondary action (a button with a label): `_fill`, in the colors of
+// secondaryButtonStyle (`hx_<mode>_secondary_*`, flat by default): flat is `_fill`
+// itself; raised gives every state its own fill and edge, no overlay, over a drop
+// shadow. GTK3 has no length variable, so the radius stays medium (no pill).
+@mixin _secondary {
+  @include _fill;
+  background-color: hx(secondary_fill);
+  border-color: hx(secondary_edge);
+  box-shadow: #{tokens.$secondary-shadow} hx(secondary_shadow);
+
+  &:hover {
+    background-color: hx(secondary_fill_hover);
+    background-image: image(hx(secondary_overlay_hover));
+    border-color: hx(secondary_edge_hover);
+  }
+  &:active {
+    background-color: hx(secondary_fill_pressed);
+    background-image: image(hx(secondary_overlay_pressed));
+    border-color: hx(secondary_edge_hover);
+    box-shadow: #{tokens.$secondary-shadow-pressed} hx(secondary_shadow_pressed);
+  }
+  // A toggled one stays an accent container, hovered or pressed.
+  &:checked,
+  &:checked:hover,
+  &:checked:active {
+    background-color: hx(accent_container);
+  }
+  &:disabled {
+    background-color: hx(secondary_fill_disabled);
+    background-image: none;
+    border-color: hx(secondary_edge);
+    box-shadow: none;
+  }
+}
+
+// A solid action: `$fill` behind `on_accent` text.
+@mixin _solid($fill) {
+  color: hx(on_accent);
+  background-color: hx($fill);
+  background-image: none;
+  border-color: transparent;
+  box-shadow: none;
+  text-shadow: none;
+
+  // hyprnux-ui: hover 12% toward white (dark) / black (light), pressed 16% black.
+  &:hover {
+    background-image: hx-lift(0.12);
+  }
+  &:active,
+  &:checked {
+    background-image: image(#{hx-shadow(0.16)});
+  }
+  &:checked:hover {
+    background-image: image(#{hx-shadow(0.16)});
+  }
+  // An unfocused window keeps its text, as in GTK4 and hyprnux-ui.
+  &:backdrop {
+    color: hx(on_accent);
+  }
+  &:disabled {
+    color: hx(text_disabled);
+    background-color: hx-alpha($fill, 0.35);
+    background-image: none;
+  }
+}
+
+// --- Geometry --------------------------------------------------------------------------
+// GTK3 `min-height` is the content box: 24 + 2 x 5 padding + 2 x 1 border = 36.
+// (hyprnux-ui's real height is 32 nominal / ~42 with stacked padding; the regular
+// size here is 36, and small is 24 like ui.)
+button {
+  min-height: 24px;
+  min-width: 16px;
+  padding: 5px 12px;
+  border-radius: $_r;
+  -gtk-outline-radius: $_ring-r;
+  font-weight: 500;
+
+  &.image-button {
+    min-width: 24px;
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+
+  &.text-button,
+  &.toggle:not(.image-button) {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  &.text-button.image-button {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  // Small (28): dense rows. Toolbars, header bars and inline toolbars.
+  toolbar &,
+  .inline-toolbar &,
+  headerbar &,
+  actionbar & {
+    min-height: 16px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+
+    &.image-button {
+      min-width: 16px;
+      padding-left: 5px;
+      padding-right: 5px;
+    }
+  }
+}
+
+// Icon buttons of the tab bar and the like stay round: they are not controls of the
+// button family.
+button.circular {
+  border-radius: 9999px;
+  -gtk-outline-radius: 9999px;
+}
+
+// --- Default, flat, suggested, destructive ------------------------------------------------
+button#{hx-up(3)} {
+  @include _fill;
+}
+
+// Secondary actions: one class above the default look, below every other one.
+button.text-button#{hx-up(3)} {
+  @include _secondary;
+}
+// Segmented (linked) groups keep the flat look whatever the setting.
+.linked > button.text-button:not(.suggested-action):not(.destructive-action):not(.flat) {
+  @include _fill;
+}
+
+button.suggested-action#{hx-up(4)} {
+  @include _solid(accent_strong);
+}
+
+button.destructive-action#{hx-up(4)} {
+  @include _solid(danger);
+}
+
+button.flat#{hx-up(6)} {
+  @include _flat;
+}
+
+// Flat suggested/destructive keep upstream's colored text on a transparent button.
+button.flat.suggested-action#{hx-up(7)} {
+  color: hx(accent);
+}
+button.flat.destructive-action#{hx-up(7)} {
+  color: hx(danger);
+}
+
+// Toolbar buttons are flat until hover: `toolbar button` that upstream does not mark
+// `.flat` (GtkToolButton does; GtkMenuButton, GtkToggleButton, GtkColorButton in a bar
+// do not).
+toolbar button:not(.suggested-action):not(.destructive-action)#{hx-up(4)},
+.primary-toolbar button:not(.suggested-action):not(.destructive-action)#{hx-up(4)} {
+  @include _flat;
+}
+
+// --- Header bar --------------------------------------------------------------------------
+// Upstream: every header bar button is undecorated, then text buttons and linked groups
+// get a fill back. Same split here: icon buttons flat, text buttons and linked groups
+// filled.
+headerbar button:not(.text-button):not(.suggested-action):not(.destructive-action)#{hx-up(3)} {
+  @include _flat;
+}
+
+headerbar button.text-button:not(.suggested-action):not(.destructive-action)#{hx-up(3)},
+headerbar .linked > button:not(.suggested-action):not(.destructive-action)#{hx-up(4)},
+headerbar .linked.raised > button:not(.suggested-action):not(.destructive-action)#{hx-up(4)},
+headerbar > .stack-switcher.linked > button:not(.suggested-action):not(.destructive-action)#{hx-up(4)} {
+  @include _fill;
+}
+
+// --- Linked groups -------------------------------------------------------------------------
+// A linked group is one shape: the outer corners at the button radius, the inner ones
+// square, one shared edge between neighbours. Upstream does this at radius 9.
+.linked:not(.vertical) > button,
+.linked:not(.vertical) > combobox > box > button.combo {
+  border-radius: 0;
+  -gtk-outline-radius: 0;
+  border-right-style: none;
+
+  &:first-child {
+    border-top-left-radius: $_r;
+    border-bottom-left-radius: $_r;
+    -gtk-outline-top-left-radius: $_ring-r;
+    -gtk-outline-bottom-left-radius: $_ring-r;
+  }
+  &:last-child {
+    border-top-right-radius: $_r;
+    border-bottom-right-radius: $_r;
+    -gtk-outline-top-right-radius: $_ring-r;
+    -gtk-outline-bottom-right-radius: $_ring-r;
+    border-right-style: solid;
+  }
+  &:only-child {
+    border-radius: $_r;
+    -gtk-outline-radius: $_ring-r;
+    border-style: solid;
+  }
+}
+
+.linked.vertical > button {
+  border-radius: 0;
+  -gtk-outline-radius: 0;
+  border-bottom-style: none;
+
+  &:first-child {
+    border-top-left-radius: $_r;
+    border-top-right-radius: $_r;
+    -gtk-outline-top-left-radius: $_ring-r;
+    -gtk-outline-top-right-radius: $_ring-r;
+  }
+  &:last-child {
+    border-bottom-left-radius: $_r;
+    border-bottom-right-radius: $_r;
+    -gtk-outline-bottom-left-radius: $_ring-r;
+    -gtk-outline-bottom-right-radius: $_ring-r;
+    border-bottom-style: solid;
+  }
+  &:only-child {
+    border-radius: $_r;
+    -gtk-outline-radius: $_ring-r;
+    border-style: solid;
+  }
+}
+
+// A checked button next to another would lose its edge to the neighbour's; the fill
+// carries the state, so the shared edge stays the neighbour's.
+.linked:not(.vertical) > button:not(:last-child):checked,
+.linked:not(.vertical) > button:not(:last-child):active {
+  box-shadow: none;
+}
+
+// --- Dialog buttons -------------------------------------------------------------------------
+// Upstream centers labels in message dialogs with 10px 20px padding and a 12px radius
+// without an edge.
+messagedialog.csd .dialog-action-area button {
+  padding: 5px 20px;
+  border-radius: $_r;
+  -gtk-outline-radius: $_ring-r;
+  border-style: solid;
+  border-color: hx(border_subtle);
+}
+messagedialog.csd .dialog-action-area button.suggested-action,
+messagedialog.csd .dialog-action-area button.destructive-action {
+  border-color: transparent;
+}

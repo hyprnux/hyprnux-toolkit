@@ -1,0 +1,148 @@
+# inputs sha256: fixture=665b2913126e7410396d779ca740b2390ec111bb90ed811f23820ef038ac2b50 fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of sidebar_rail, light theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== sidebar_rail(Gear, nav_item_rail × [(House, "Home"), (Database, "Repositories"), (LockKey, "Trousseau de connexion")], the first open, bottom icon_button(Moon), None)
+room 240x400
+layout
+  0,0 72x400
+    0,0 72x400
+      0,0 72x12
+        0,0 72x12
+          36,6 0x0
+      0,12 0x8
+      0,20 72x300
+        0,20 72x300
+          0,20 72x183
+            8,20 56x183
+              8,20 56x51
+                8,20 56x51
+                  20.73,28 30.54x35
+                    26,28 20x20
+                    20.73,52 30.54x11
+              8,75 56x51
+                8,75 56x51
+                  8,83 56x35
+                    26,83 20x20
+                    8,107 56x11
+              8,130 56x73
+                8,130 56x73
+                  9.1,138 53.8x57
+                    26,138 20x20
+                    9.1,162 53.8x33
+      0,320 0x24
+      0,344 72x56
+        20,356 32x32
+          20,356 32x32
+            20,356 32x32
+              26,359 20x26
+operations
+  text "\u{e2c2}" 26,28 20x20
+  text "Home" 20.73,52 30.54x11
+  tab stop 8,20 56x51
+  text "\u{e1de}" 26,83 20x20
+  text "Repositories" 8,107 56x11
+  tab stop 8,75 56x51
+  text "\u{e2fe}" 26,138 20x20
+  text "Trousseau de connexion" 9.1,162 53.8x33
+  tab stop 8,130 56x73
+  text "\u{e330}" 26,359 20x26
+  tab stop 20,356 32x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 8,20 56x51 fill #3370d12e radius 12,12,12,12
+    quad 20,356 32x32 fill #00000000 radius 12,12,12,12
+    text ["\u{e2c2}"] at 26,28 ink #0f0f17ff font "Phosphor" Normal size 20 min 20x20
+    text ["Home"] at 20.73,52 ink #0f0f17ff font "DM Sans" Medium size 11 min 30.54x11
+    text ["\u{e1de}"] at 26,83 ink #3d3d4dff font "Phosphor" Normal size 20 min 20x20
+    text ["Repositories"] at 3.52,107 ink #3d3d4dff font "DM Sans" Medium size 11 min 64.97x11
+    text ["\u{e2fe}"] at 26,138 ink #3d3d4dff font "Phosphor" Normal size 20 min 20x20
+    text ["Trousseau", "de", "connexion"] at 9.1,162 ink #3d3d4dff font "DM Sans" Medium size 11 min 53.8x33
+    text ["\u{e330}"] at 26,359 ink #80808cff font "Phosphor" Normal size 20 min 20x26
+== sidebar_rail(Gear, nav_item_rail × [(House, "Home"), (Database, "Repositories"), (LockKey, "Trousseau de connexion")], the first open, bottom icon_button(Moon), Some(Tint))
+room 240x400
+layout
+  0,0 72x400
+    0,0 72x400
+      0,0 72x400
+        0,0 72x400
+      0,0 72x400
+        0,0 72x400
+      0,0 72x400
+        0,0 72x12
+          0,0 72x12
+            36,6 0x0
+        0,12 0x8
+        0,20 72x300
+          0,20 72x300
+            0,20 72x183
+              8,20 56x183
+                8,20 56x51
+                  8,20 56x51
+                    20.73,28 30.54x35
+                      26,28 20x20
+                      20.73,52 30.54x11
+                8,75 56x51
+                  8,75 56x51
+                    8,83 56x35
+                      26,83 20x20
+                      8,107 56x11
+                8,130 56x73
+                  8,130 56x73
+                    9.1,138 53.8x57
+                      26,138 20x20
+                      9.1,162 53.8x33
+        0,320 0x24
+        0,344 72x56
+          20,356 32x32
+            20,356 32x32
+              20,356 32x32
+                26,359 20x26
+operations
+  text "\u{e2c2}" 26,28 20x20
+  text "Home" 20.73,52 30.54x11
+  tab stop 8,20 56x51
+  text "\u{e1de}" 26,83 20x20
+  text "Repositories" 8,107 56x11
+  tab stop 8,75 56x51
+  text "\u{e2fe}" 26,138 20x20
+  text "Trousseau de connexion" 9.1,162 53.8x33
+  tab stop 8,130 56x73
+  text "\u{e330}" 26,359 20x26
+  tab stop 20,356 32x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 0,0 72x400 fill #ebf0fa26
+  layer 1 clip 0,0 240x400
+    quad 0,0 72x400 fill #0000000f
+  layer 2 clip 0,0 240x400
+    quad 8,20 56x51 fill #3370d12e radius 12,12,12,12
+    quad 20,356 32x32 fill #00000000 radius 12,12,12,12
+    text ["\u{e2c2}"] at 26,28 ink #0f0f17ff font "Phosphor" Normal size 20 min 20x20
+    text ["Home"] at 20.73,52 ink #0f0f17ff font "DM Sans" Medium size 11 min 30.54x11
+    text ["\u{e1de}"] at 26,83 ink #3d3d4dff font "Phosphor" Normal size 20 min 20x20
+    text ["Repositories"] at 3.52,107 ink #3d3d4dff font "DM Sans" Medium size 11 min 64.97x11
+    text ["\u{e2fe}"] at 26,138 ink #3d3d4dff font "Phosphor" Normal size 20 min 20x20
+    text ["Trousseau", "de", "connexion"] at 9.1,162 ink #3d3d4dff font "DM Sans" Medium size 11 min 53.8x33
+    text ["\u{e330}"] at 26,359 ink #80808cff font "Phosphor" Normal size 20 min 20x26
+== sidebar_rail(LockKey, [caption_secondary("Loading keyrings…") padded xs sm], [])
+room 240x400
+layout
+  0,0 72x400
+    0,0 72x400
+      0,0 72x12
+        0,0 72x12
+          36,6 0x0
+      0,12 0x8
+      0,20 72x332
+        0,20 72x332
+          0,20 72x47.2
+            0,20 72x47.2
+              0,20 72x47.2
+                12,28 48x31.2
+      0,352 0x24
+      0,376 72x24
+        36,388 0x0
+operations
+  text "Loading keyrings…" 12,28 48x31.2
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["Loading", "keyrings…"] at 12,28 ink #3d3d4dff font "DM Sans" Normal size 12 min 52.58x31.2

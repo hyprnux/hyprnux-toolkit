@@ -1,0 +1,154 @@
+# Root-script lint, off-root only. The allow list is provisional.
+# Columns: id|script|expect
+#   script  the whole script: \n line feed, \p pipe, \\ backslash, \e the empty script;
+#           spaces and every other character are literal
+#   expect  ok, or `refused <reason>` with the reason word of A.lint (dynamic, command-name,
+#           path, not-allowed, download, option, environment, syntax, encoding)
+# The companion /opt/x/helper is declared for every row.
+empty|\e|ok
+comment-only|#!/bin/sh\n# nothing\n|ok
+true|true\n|ok
+echo-printf|echo hi\nprintf '%s\\n' "$1"\n|ok
+systemctl-literal|/usr/bin/systemctl enable --now avahi-daemon.service\n|ok
+systemctl-bare|systemctl restart avahi-daemon.service\n|ok
+path-assign|PATH=/usr/bin\nLC_ALL=C\nexport PATH LC_ALL\numask 022\n|ok
+ifs-assign|IFS=$(printf ' \\t\\nx')\nIFS=${IFS%x}\nset -eu\n|ok
+if-then-else|if [ -f /etc/x ]; then\n  cat /etc/x\nelse\n  echo none >&2\nfi\n|ok
+while-read|while IFS= read -r l \p\p [ -n "$l" ]; do\n  [ "$l" = "$1" ] && exit 0\ndone <"$f"\nexit 1\n|ok
+for-in-list|for u in a.service b.service; do\n  systemctl stop "$u"\ndone\n|ok
+for-without-in|for line do\n  echo "$line"\ndone\n|ok
+for-over-expansion|for m in $managers; do\n  echo "$m"\ndone\n|ok
+case-arms|case "${1-}" in\n  a) echo a ;;\n  b \p c) echo bc ;;\n  *) exit 10 ;;\nesac\n|ok
+case-leading-paren|case $x in\n  (a) true ;;\n  (*) false ;;\nesac\n|ok
+case-last-arm-no-semis|case $x in\n  a) true\nesac\n|ok
+case-empty-arm|case $x in\n  a) ;;\n  *) true ;;\nesac\n|ok
+case-pattern-chars|case $x in\n  '' \p -* \p *- \p *[!A-Za-z0-9-]*) exit 15 ;;\nesac\n|ok
+case-pattern-quotes-and-parens|case "$show" in\n  *"$nl"*) exit 11 ;;\n  'ExecStart={ path='*) ;;\n  ?*' '?*) ;;\nesac\n|ok
+case-in-substitution|v=$(case $1 in a) echo x ;; *) echo y ;; esac)\n|ok
+case-nested|case $a in\n  x)\n    case $b in\n      y) true ;;\n    esac\n    ;;\nesac\n|ok
+function-defined-then-called|say() {\n  echo "$1"\n}\nsay hi\n|ok
+function-called-before-defined|main() {\n  helper\n}\nhelper() {\n  true\n}\nmain\n|ok
+function-space-before-parens|f () { true; }\nf\n|ok
+function-shadows-builtin-name|cat() { echo mine; }\ncat\n|ok
+trap-function|cleanup() { rm -f -- "$tmp"; }\ntrap cleanup EXIT\n|ok
+trap-reset|trap - EXIT\n|ok
+redirects|cat < /etc/x > /run/y 2>&1\nmv -f -- a b 2>/dev/null\necho x >&2\n|ok
+fd-redirect|flock -n 9 \p\p exit 12\necho x 9>/run/lock\n|ok
+here-string|cat <<< "$x"\n|ok
+pipeline-and-lists|cat /etc/x \p grep -q y && echo yes \p\p echo no\n|ok
+background-and-wait|sleep 1 &\nwait\n|ok
+subshell|( cd_none=1; echo "$cd_none" )\n|ok
+group|{ echo a; echo b; } >&2\n|ok
+negation|if ! grep -q x /etc/y; then echo no; fi\n|ok
+dbracket|[[ -n $x && $y == z ]] && echo ok\n|ok
+arithmetic|n=$((${#name} + 1))\n[ "$size" -eq $((n + 1)) ]\n|ok
+parameter-forms|a=${x:-default}\nb=${x%%' ; argv[]='*}\nc=${#x}\nd=${x#*' '}\n|ok
+command-substitution|u=$(id -u)\nn=$(printf '%s' "$x" \p tr -cd 'a-z')\n|ok
+substitution-in-dquote|echo "uid is $(id -u)"\n|ok
+line-continuation|cat \\\n  /etc/x\n|ok
+assign-before-command|HYPRNUX_NAME=$name awk '{ print }' "$conf" >"$tmp"\n|ok
+awk-or-operator|awk '(a == 1) \p\p (b == 2) { print }' "$f"\n|ok
+awk-with-F-and-v|awk -F: -v n="$name" '$1 == n { print $3 }' /etc/passwd\n|ok
+find-plain|find "$d" -maxdepth 0 -type d -uid 0 ! -perm /022\n|ok
+find-delete|find /run/x -type f -delete\n|ok
+absolute-usr-bin|/usr/bin/mv -f -- a b\n/usr/bin/cat x\n|ok
+companion-by-path|/opt/x/helper --go\n|ok
+quoted-literal-command|"cat" x\n'cat' x\nc\\at x\n|ok
+set-forms|set -- a b\nset +e\nset -o pipefail\n|ok
+export-plain|export PATH\nexport LC_ALL=C\nreadonly X=1\nlocal y=2\n|ok
+path-assign-quoted|PATH="/usr/bin"\n|ok
+exit-return|f() { return 1; }\nf \p\p exit 3\n|ok
+test-builtin|test -f /etc/x && test "$1" = a\n|ok
+unusual-name-in-args|echo eval exec source . curl\n|ok
+exec-redirect-only|exec 9>>"$lock"\n|refused dynamic
+dot-command|. /etc/profile\n|refused dynamic
+source-command|source ./lib.sh\n|refused dynamic
+eval-command|eval "$cmd"\n|refused dynamic
+exec-command|exec /usr/bin/cat x\n|refused dynamic
+eval-after-pipe|echo x \p eval y\n|refused dynamic
+eval-in-substitution|x=$(eval y)\n|refused dynamic
+eval-in-function|f() {\n  eval y\n}\n|refused dynamic
+eval-in-case-arm|case $x in\n  a) eval y ;;\nesac\n|refused dynamic
+eval-after-then|if true; then eval y; fi\n|refused dynamic
+eval-after-do|while true; do eval y; done\n|refused dynamic
+eval-after-assign|X=1 eval y\n|refused dynamic
+eval-quoted-name|"eval" y\n|refused dynamic
+eval-escaped-name|ev\\al y\n|refused dynamic
+trap-code-string|trap 'rm -f x' EXIT\n|refused not-allowed
+trap-expansion|trap "$h" EXIT\n|refused dynamic
+trap-unknown-function|trap cleanup EXIT\n|refused not-allowed
+variable-command|"$systemctl" restart x\n|refused command-name
+variable-command-bare|$cmd x\n|refused command-name
+variable-prefix-command|/usr/bin/$name x\n|refused command-name
+substitution-command|$(echo cat) x\n|refused command-name
+braced-variable-command|${tool} x\n|refused command-name
+positional-command|$1 x\n|refused command-name
+ansi-c-command|$'cat' x\n|refused command-name
+relative-path|./run.sh\n|refused path
+bin-path|/bin/sh x\n|refused path
+tmp-path|/tmp/x\n|refused path
+companion-other-path|/opt/x/other\n|refused path
+sbin-path|/usr/sbin/ip a\n|refused path
+usr-bin-nested|/usr/bin/sub/cat x\n|refused not-allowed
+usr-bin-unlisted|/usr/bin/perl -e 1\n|refused not-allowed
+usr-bin-curl|/usr/bin/curl http://x\n|refused download
+usr-bin-sh|/usr/bin/sh -c x\n|refused not-allowed
+curl-pipe-sh|curl -s http://x \p sh\n|refused download
+wget|wget http://x\n|refused download
+base64-pipe|echo x \p base64 -d \p cat\n|refused download
+nc|nc host 1\n|refused download
+bare-sh|sh x\n|refused not-allowed
+bare-bash|bash x\n|refused not-allowed
+bare-python|python3 x\n|refused not-allowed
+bare-env|env x\n|refused not-allowed
+bare-xargs|echo x \p xargs rm\n|refused not-allowed
+bare-sed|sed -i s/a/b/ x\n|refused not-allowed
+bare-command-builtin|command -v x\n|refused not-allowed
+cd-builtin|cd /\n|refused not-allowed
+unknown-function-call|missing arg\n|refused not-allowed
+function-keyword|function f { true; }\n|refused syntax
+path-assignment|PATH=/tmp\n|refused environment
+path-assignment-dynamic|PATH=$PATH:/x\n|refused environment
+path-assignment-prefix|PATH=/tmp cat x\n|refused environment
+path-append|PATH+=:/x\n|refused environment
+path-export-assign|export PATH=/tmp\n|refused environment
+path-readonly-assign|readonly PATH=/tmp\n|refused environment
+ld-preload|LD_PRELOAD=/x cat y\n|refused environment
+ld-library-path|export LD_LIBRARY_PATH=/x\n|refused environment
+bash-env|BASH_ENV=/x\n|refused environment
+find-exec|find /x -exec rm {} \\\\;\n|refused option
+find-execdir|find /x -execdir rm {} +\n|refused option
+find-ok|find /x -ok rm {} \\\\;\n|refused option
+awk-system|awk 'BEGIN { system("id") }'\n|refused option
+awk-system-space|awk 'BEGIN { system ("id") }'\n|refused option
+awk-pipe|awk '{ print \p "sh" }' x\n|refused option
+awk-getline-pipe|awk 'BEGIN { "id" \p getline x }'\n|refused option
+awk-program-file|awk -f prog.awk x\n|refused option
+awk-long-file|awk --file prog.awk x\n|refused option
+awk-include|awk -i inplace '{ print }' x\n|refused option
+awk-program-from-variable|awk "$prog" x\n|refused option
+awk-program-after-flags|awk -F: -v a=1 "$prog" x\n|refused option
+heredoc|cat <<EOF\nhi\nEOF\n|refused syntax
+heredoc-dash|cat <<-EOF\n	hi\nEOF\n|refused syntax
+backtick|x=`id`\n|refused syntax
+backtick-in-dquote|echo "`id`"\n|refused syntax
+process-substitution-in|cat <(echo x)\n|refused syntax
+process-substitution-out|echo x > >(cat)\n|refused syntax
+unclosed-single-quote|echo 'x\n|refused syntax
+unclosed-double-quote|echo "x\n|refused syntax
+unclosed-substitution|x=$(id\n|refused syntax
+unclosed-parameter|x=${y\n|refused syntax
+unclosed-arithmetic|x=$((1 + 2\n|refused syntax
+substitution-in-arithmetic|x=$(( $(id -u) + 1 ))\n|refused syntax
+unclosed-case|case $x in\n a) true ;;\n|refused syntax
+unclosed-dbracket|[[ -n $x\n|refused syntax
+stray-close-paren|echo x )\n|refused syntax
+stray-semis|echo x ;;\n|refused syntax
+stray-esac|esac\n|refused syntax
+redirect-without-target|echo x >\n|refused syntax
+bad-function-name|a-b() { true; }\n|refused syntax
+nested-too-deep|echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo $(echo x))))))))))))))))))))))))))))))))))))))))\n|refused syntax
+for-not-read|for 1 2 3\n|refused syntax
+eval-in-nested-substitution|echo $(echo $(echo $(eval x)))\n|refused dynamic
+second-line-fault|true\nfalse\neval x\n|refused dynamic
+unlisted-after-assign-only-line|X=1\ncurl x\n|refused download

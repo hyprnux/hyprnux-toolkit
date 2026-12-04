@@ -1,0 +1,195 @@
+{
+  "about": "Shared vectors: how a Hyprnux app resolves its UI language, its fallback chain, its formatting region and plural forms. Any implementation (this crate, an app's own copy, the shell's) must give these answers. A null override means no --lang; locale_conf is the next-login baseline's text (the account locale.conf when it sets a variable, else /etc/locale.conf).",
+  "language": [
+    {
+      "name": "auto with nothing set is English",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "",
+      "locale": "en", "chain": ["en"]
+    },
+    {
+      "name": "LANGUAGE is a priority list once LC_MESSAGES/LANG name a real locale",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LANGUAGE=de:fr\nLC_MESSAGES=es_ES.UTF-8\nLANG=it_IT.UTF-8\n",
+      "locale": "de", "chain": ["de", "fr", "en"]
+    },
+    {
+      "name": "a regional LANGUAGE entry keeps its own chain before the next entry",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LANGUAGE=fr_CA:de\nLANG=fr_FR.UTF-8\n",
+      "locale": "fr-CA", "chain": ["fr-CA", "fr", "de", "en"]
+    },
+    {
+      "name": "English asked for in LANGUAGE keeps its place",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LANGUAGE=en:fr\nLANG=fr_FR.UTF-8\n",
+      "locale": "en", "chain": ["en", "fr"]
+    },
+    {
+      "name": "a regional English LANGUAGE entry keeps English before the next entry",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LANGUAGE=en_US:fr\nLANG=fr_FR.UTF-8\n",
+      "locale": "en-US", "chain": ["en-US", "en", "fr"]
+    },
+    {
+      "name": "LANGUAGE=en_US:en is one English chain",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LANGUAGE=en_US:en\nLANG=fr_FR.UTF-8\n",
+      "locale": "en-US", "chain": ["en-US", "en"]
+    },
+    {
+      "name": "LANGUAGE is ignored under a C messages locale",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LC_MESSAGES=C\nLANG=fr_FR.UTF-8\nLANGUAGE=de\n",
+      "locale": "en", "chain": ["en"]
+    },
+    {
+      "name": "LANGUAGE is ignored when no messages locale is set",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LANGUAGE=de:fr\n",
+      "locale": "en", "chain": ["en"]
+    },
+    {
+      "name": "LC_MESSAGES before LANG",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LC_MESSAGES=es_ES.UTF-8\nLANG=it_IT.UTF-8\n",
+      "locale": "es-ES", "chain": ["es-ES", "es", "en"]
+    },
+    {
+      "name": "LANG drops its codeset and modifier",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LANG=\"fr_FR.UTF-8@euro\"\n",
+      "locale": "fr-FR", "chain": ["fr-FR", "fr", "en"]
+    },
+    {
+      "name": "POSIX means English",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LANG=POSIX\n",
+      "locale": "en", "chain": ["en"]
+    },
+    {
+      "name": "LC_ALL is never part of a baseline",
+      "override": null, "language": "auto", "account_language": "auto",
+      "locale_conf": "LC_ALL=de_DE.UTF-8\nLANG=fr_FR.UTF-8\n",
+      "locale": "fr-FR", "chain": ["fr-FR", "fr", "en"]
+    },
+    {
+      "name": "the account language applies while the apps language is auto",
+      "override": null, "language": "auto", "account_language": "es",
+      "locale_conf": "LANG=fr_FR.UTF-8\n",
+      "locale": "es", "chain": ["es", "en"]
+    },
+    {
+      "name": "the apps language beats the account language",
+      "override": null, "language": "de", "account_language": "es",
+      "locale_conf": "LANG=fr_FR.UTF-8\n",
+      "locale": "de", "chain": ["de", "en"]
+    },
+    {
+      "name": "--lang beats both settings",
+      "override": "pl", "language": "de", "account_language": "es",
+      "locale_conf": "LANG=fr_FR.UTF-8\n",
+      "locale": "pl", "chain": ["pl", "en"]
+    },
+    {
+      "name": "an explicit tag beats LANGUAGE",
+      "override": null, "language": "es", "account_language": "auto",
+      "locale_conf": "LANGUAGE=de:fr\nLANG=fr_FR.UTF-8\n",
+      "locale": "es", "chain": ["es", "en"]
+    },
+    {
+      "name": "an invalid setting falls back to the baseline",
+      "override": null, "language": "!!invalid", "account_language": "auto",
+      "locale_conf": "LANGUAGE=de:fr\nLANG=fr_FR.UTF-8\n",
+      "locale": "de", "chain": ["de", "fr", "en"]
+    },
+    {
+      "name": "an empty apps language is auto: the account language applies",
+      "override": null, "language": "", "account_language": "es",
+      "locale_conf": "LANG=it_IT.UTF-8\n",
+      "locale": "es", "chain": ["es", "en"]
+    },
+    {
+      "name": "auto in any letter case, spaces around, is auto: the account language applies",
+      "override": null, "language": " Auto ", "account_language": "es",
+      "locale_conf": "LANG=it_IT.UTF-8\n",
+      "locale": "es", "chain": ["es", "en"]
+    },
+    {
+      "name": "tags are case-insensitive and take _",
+      "override": null, "language": "PT_br", "account_language": "auto",
+      "locale_conf": "",
+      "locale": "pt-BR", "chain": ["pt-BR", "pt", "en"]
+    },
+    {
+      "name": "the explicit language is kept over the baseline messages",
+      "override": null, "language": "fr", "account_language": "auto",
+      "locale_conf": "LANG=fr_FR.UTF-8\nLC_MESSAGES=en_US.UTF-8\n",
+      "locale": "fr", "chain": ["fr", "en"]
+    }
+  ],
+  "region": [
+    { "name": "LC_NUMERIC first", "setting": "auto", "ui": "en",
+      "locale_conf": "LC_NUMERIC=de_DE.UTF-8\nLC_TIME=es_ES.UTF-8\nLANG=it_IT.UTF-8\n", "region": "de-DE" },
+    { "name": "then LC_TIME", "setting": "auto", "ui": "en",
+      "locale_conf": "LC_TIME=es_ES.UTF-8\nLANG=it_IT.UTF-8\n", "region": "es-ES" },
+    { "name": "then LANG", "setting": "auto", "ui": "en",
+      "locale_conf": "LANG=it_IT.UTF-8\n", "region": "it-IT" },
+    { "name": "then the UI language", "setting": "auto", "ui": "fr",
+      "locale_conf": "", "region": "fr" },
+    { "name": "C still means English, not the UI language", "setting": "auto", "ui": "fr",
+      "locale_conf": "LANG=C\n", "region": "en" },
+    { "name": "formats follow the region, not the messages", "setting": "auto", "ui": "en-US",
+      "locale_conf": "LANG=fr_FR.UTF-8\nLC_MESSAGES=en_US.UTF-8\n", "region": "fr-FR" },
+    { "name": "an explicit tag is used as given", "setting": "pt-BR", "ui": "en",
+      "locale_conf": "LC_NUMERIC=de_DE.UTF-8\n", "region": "pt-BR" },
+    { "name": "an explicit tag keeps its extensions", "setting": "en-US-u-nu-arab", "ui": "en",
+      "locale_conf": "", "region": "en-US-u-nu-arab" },
+    { "name": "an invalid tag reads as auto", "setting": "not a tag", "ui": "en",
+      "locale_conf": "LANG=it_IT.UTF-8\n", "region": "it-IT" }
+  ],
+  "chains": [
+    { "tag": "fr-CA", "chain": ["fr-CA", "fr", "en"] },
+    { "tag": "en-GB", "chain": ["en-GB", "en-001", "en"] },
+    { "tag": "es-MX", "chain": ["es-MX", "es-419", "es", "en"] },
+    { "tag": "pt-AO", "chain": ["pt-AO", "pt-PT", "pt", "en"] },
+    { "tag": "zh-TW", "chain": ["zh-TW", "zh-Hant", "en"] },
+    { "tag": "zh-CN", "chain": ["zh-CN", "zh", "en"] },
+    { "tag": "zh-Hans", "chain": ["zh", "en"] },
+    { "tag": "sr-Latn", "chain": ["sr-Latn", "en"] },
+    { "tag": "sr-Cyrl", "chain": ["sr", "en"] },
+    { "tag": "nb", "chain": ["nb", "no", "en"] },
+    { "tag": "de", "chain": ["de", "en"] },
+    { "tag": "en", "chain": ["en"] }
+  ],
+  "plural_categories": [
+    { "language": "en", "ordinal": false, "categories": ["one", "other"] },
+    { "language": "fr", "ordinal": false, "categories": ["one", "many", "other"] },
+    { "language": "pl", "ordinal": false, "categories": ["one", "few", "many", "other"] },
+    { "language": "en", "ordinal": true, "categories": ["one", "two", "few", "other"] },
+    { "language": "sr-Latn", "ordinal": false, "categories": ["one", "few", "other"] }
+  ],
+  "plural_forms": [
+    { "language": "en", "count": "0", "form": "other" },
+    { "language": "en", "count": "1", "form": "one" },
+    { "language": "en", "count": "1.0", "form": "other" },
+    { "language": "en", "count": "1.5", "form": "other" },
+    { "language": "en", "count": "2", "form": "other" },
+    { "language": "en", "count": "1000000", "form": "other" },
+    { "language": "fr", "count": "0", "form": "one" },
+    { "language": "fr", "count": "1", "form": "one" },
+    { "language": "fr", "count": "1.5", "form": "one" },
+    { "language": "fr", "count": "2", "form": "other" },
+    { "language": "fr", "count": "22", "form": "other" },
+    { "language": "fr", "count": "1000000", "form": "many" },
+    { "language": "fr", "count": "3000000", "form": "many" },
+    { "language": "fr", "count": "1000001", "form": "other" },
+    { "language": "pl", "count": "0", "form": "many" },
+    { "language": "pl", "count": "1", "form": "one" },
+    { "language": "pl", "count": "2", "form": "few" },
+    { "language": "pl", "count": "5", "form": "many" },
+    { "language": "pl", "count": "22", "form": "few" },
+    { "language": "pl", "count": "1.5", "form": "other" },
+    { "language": "pl", "count": "-1", "form": "one" }
+  ]
+}

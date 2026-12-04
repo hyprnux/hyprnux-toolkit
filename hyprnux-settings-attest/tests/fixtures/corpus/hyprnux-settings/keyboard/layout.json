@@ -1,0 +1,114 @@
+{
+  "id": "keyboard-layout",
+  "name": "$settings.keyboardLayout.name",
+  "icon": "globe",
+  "category": "System",
+  "order": 129,
+  "group": "$settings.keyboard.group",
+  "groupIcon": "keyboard",
+  "configPath": null,
+  "sections": [
+    {
+      "id": "computer",
+      "title": "$settings.keyboardLayout.section.computer",
+      "elevated": true,
+      "store": "system-keyboard",
+      "condition": { "key": "available", "eq": true },
+      "savedLabel": "$settings.keyboardLayout.saved",
+      "controls": [
+        {
+          "type": "list",
+          "key": "layouts",
+          "label": "$settings.keyboardLayout.layouts.label",
+          "info": "$settings.keyboardLayout.layouts.info",
+          "description": "$settings.keyboardLayout.layouts.description",
+          "addLabel": "$settings.keyboardLayout.layouts.add",
+          "optionsFrom": { "source": "keyboard", "key": "layoutVariants" },
+          "minItems": 1,
+          "maxItems": 4
+        },
+        {
+          "type": "keyboard_preview",
+          "key": "layouts",
+          "label": "$settings.keyboardLayout.preview.label",
+          "modelKey": "model",
+          "optionsFrom": { "source": "keyboard", "key": "layoutVariants" }
+        },
+        {
+          "type": "dropdown",
+          "key": "switch",
+          "label": "$settings.keyboardLayout.switch.label",
+          "info": "$settings.keyboardLayout.switch.info",
+          "optionsFrom": { "source": "keyboard", "key": "switches" },
+          "options": [
+            { "value": "", "label": "$settings.keyboardLayout.switch.none", "pinned": true },
+            { "value": "grp:win_space_toggle", "label": "$settings.keyboardLayout.switch.superSpace" },
+            { "value": "grp:alt_shift_toggle", "label": "$settings.keyboardLayout.switch.altShift" },
+            { "value": "grp:ctrl_shift_toggle", "label": "$settings.keyboardLayout.switch.ctrlShift" },
+            { "value": "grp:caps_toggle", "label": "$settings.keyboardLayout.switch.capsLock" },
+            { "value": "grp:alts_toggle", "label": "$settings.keyboardLayout.switch.bothAlts" }
+          ],
+          "condition": { "key": "multiple", "eq": true }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.keyboardLayout.noSwitch",
+          "condition": { "all": [
+            { "key": "multiple", "eq": true },
+            { "key": "switch", "eq": "" }
+          ] }
+        },
+        {
+          "type": "action",
+          "label": "$settings.keyboardLayout.useCurrent.label",
+          "set": {
+            "layouts": { "source": "keyboard", "key": "session.list" },
+            "switch": { "source": "keyboard", "key": "session.switch" }
+          }
+        },
+        {
+          "type": "info",
+          "variant": "warning",
+          "label": "",
+          "value": "$settings.keyboardLayout.customFile",
+          "nameFrom": { "source": "keyboard", "key": "custom.file" },
+          "condition": { "source": "keyboard", "key": "custom.file", "ne": null }
+        },
+        {
+          "type": "info",
+          "variant": "warning",
+          "label": "",
+          "value": "$settings.keyboardLayout.customOptions",
+          "nameFrom": { "source": "keyboard", "key": "custom.optionsFile" },
+          "condition": { "all": [
+            { "key": "multiple", "eq": true },
+            { "source": "keyboard", "key": "custom.optionsFile", "ne": null }
+          ] }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.keyboardLayout.loginOwn",
+          "condition": { "store": "login-status", "key": "keyboardSource", "eq": "login.json" }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.keyboardLayout.console"
+        }
+      ]
+    },
+    {
+      "title": "",
+      "condition": { "store": "system-keyboard", "key": "available", "eq": false },
+      "controls": [
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.keyboardLayout.unavailable"
+        }
+      ]
+    }
+  ]
+}

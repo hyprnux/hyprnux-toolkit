@@ -1,0 +1,219 @@
+{
+  "_comment": "Executable spec for the day/night computation (hyprnux-appearance's `appearance::daynight`), shared with hyprnux-shell's own JS port (the shell keeps a verbatim copy of this file and runs it itself). Every `expected` value was computed by the Rust functions, not hand-derived — a ±1 minute tolerance applies to every minute/instant value below to allow for cross-implementation floating-point drift. The manual coordinates are the top-level scalars `themeSchedule.lat`/`themeSchedule.lon` (Settings can only write scalars to dotted keys).",
+  "_shape": {
+    "zones": "Each vector's `line` is fed whole to parse_zone_tab (a raw zone1970.tab-style file, one or more tab-separated lines, `#` comments allowed). `lookup` is the zone name then queried in the resulting table. `expected` is `{lat, lon}` (degrees) on a hit, or `null` on a miss (the zone has no entry in `line` at all — this is exactly why ScheduleLocation::Auto silently falls back to the customTimes default for zones like UTC/Etc/*, which zone1970.tab never lists).",
+    "sun": "Each vector's `{date (YYYY-MM-DD), lat, lon}` is fed to sun_times. `expected` is `{sunriseMinUtc, sunsetMinUtc}` (minutes from that date's own 00:00 UTC — may fall outside 0..1440, see sun_times's own doc) when the sun rises and sets that day, or `polar: \"day\"|\"night\"` with both minute fields null for a polar-day/polar-night result.",
+    "resolveLocation": "Each vector's `{location (\"auto\"|\"manual\"|any other string — fed through ScheduleLocation's own deserialize, which degrades an unrecognized string to Auto), lat?, lon? (optional numbers, ThemeSchedule's own top-level fields)}` builds a ThemeSchedule and calls its manual_coordinates(). `expected` is `{manual: {lat, lon} | null}` — `null` means \"behaves as auto\" (Manual with a missing/non-numeric/out-of-range coordinate, or location itself resolving to Auto, degrade identically). This is NOT the full resolve_location() — it never touches auto_location()/the real filesystem, only the pure manual-vs-auto decision every implementation (this crate's Rust, the shell's JS port) must agree on before falling back to its own auto-location lookup.",
+    "schedule": "Each vector's `{nowUtc (ISO-8601 UTC, e.g. \"2026-06-21T12:00:00Z\"), utcOffsetMinutes (this vector's fixed local-time offset from UTC, e.g. 120 for Paris in CEST), schedule (the full themeSchedule object), location (null, or the already-resolved {lat, lon} evaluate() would otherwise get from resolve_location())}` is fed to evaluate() with a fixed-offset local clock at `utcOffsetMinutes`. `expected` is `{dark (bool), nextTransitionUtc (ISO-8601 UTC, or null when nothing will ever change the answer — e.g. an empty customTimes window)}`. Note this vector's own `location` field is always already the resolved coordinate pair (or null) — never the schedule's own `location`/`lat`/`lon` fields, which `resolveLocation` above exercises.",
+    "tolerance": "±1 minute on every minute value and every instant (nextTransitionUtc/sunrise/sunset), to allow for cross-implementation (Rust vs. the shell's JS port) floating-point rounding drift — never an exact-equality check."
+  },
+  "zones": [
+    {
+      "name": "Europe/Paris, basic DDMM/DDDMM precision",
+      "line": "FR\t+4852+00220\tEurope/Paris\n",
+      "lookup": "Europe/Paris",
+      "expected": { "lat": 48.86666666666667, "lon": 2.3333333333333335 }
+    },
+    {
+      "name": "America/New_York, seconds-precision (DDMMSS/DDDMMSS)",
+      "line": "US\t+404251-0740023\tAmerica/New_York\n",
+      "lookup": "America/New_York",
+      "expected": { "lat": 40.71416666666667, "lon": -74.00638888888889 }
+    },
+    {
+      "name": "Asia/Tokyo, basic precision",
+      "line": "JP\t+3541+13945\tAsia/Tokyo\n",
+      "lookup": "Asia/Tokyo",
+      "expected": { "lat": 35.68333333333333, "lon": 139.75 }
+    },
+    {
+      "name": "Australia/Sydney, southern hemisphere (negative latitude)",
+      "line": "AU\t-3352+15113\tAustralia/Sydney\n",
+      "lookup": "Australia/Sydney",
+      "expected": { "lat": -33.86666666666667, "lon": 151.21666666666667 }
+    },
+    {
+      "name": "lookup miss: UTC has no zone1970.tab entry",
+      "line": "FR\t+4852+00220\tEurope/Paris\n",
+      "lookup": "UTC",
+      "expected": null
+    }
+  ],
+  "sun": [
+    {
+      "name": "Paris, June solstice",
+      "date": "2026-06-21",
+      "lat": 48.86666666666667,
+      "lon": 2.3333333333333335,
+      "expected": { "sunriseMinUtc": 227.04, "sunsetMinUtc": 1197.95, "polar": null }
+    },
+    {
+      "name": "Paris, December solstice",
+      "date": "2026-12-21",
+      "lat": 48.86666666666667,
+      "lon": 2.3333333333333335,
+      "expected": { "sunriseMinUtc": 461.47, "sunsetMinUtc": 956.02, "polar": null }
+    },
+    {
+      "name": "Paris, March equinox",
+      "date": "2026-03-20",
+      "lat": 48.86666666666667,
+      "lon": 2.3333333333333335,
+      "expected": { "sunriseMinUtc": 353.23, "sunsetMinUtc": 1082.97, "polar": null }
+    },
+    {
+      "name": "New York",
+      "date": "2026-06-21",
+      "lat": 40.71416666666667,
+      "lon": -74.00638888888889,
+      "expected": { "sunriseMinUtc": 565.04, "sunsetMinUtc": 1470.66, "polar": null }
+    },
+    {
+      "name": "Sydney (southern hemisphere, sunrise lands on the previous UTC day)",
+      "date": "2026-06-21",
+      "lat": -33.86666666666667,
+      "lon": 151.21666666666667,
+      "expected": { "sunriseMinUtc": -179.94, "sunsetMinUtc": 413.86, "polar": null }
+    },
+    {
+      "name": "Longyearbyen, June — polar day",
+      "date": "2026-06-21",
+      "lat": 78.2,
+      "lon": 15.6,
+      "expected": { "sunriseMinUtc": null, "sunsetMinUtc": null, "polar": "day" }
+    },
+    {
+      "name": "Longyearbyen, December — polar night",
+      "date": "2026-12-21",
+      "lat": 78.2,
+      "lon": 15.6,
+      "expected": { "sunriseMinUtc": null, "sunsetMinUtc": null, "polar": "night" }
+    }
+  ],
+  "resolveLocation": [
+    {
+      "name": "manual, valid coordinates",
+      "location": "manual",
+      "lat": 48.87,
+      "lon": 2.33,
+      "expected": { "manual": { "lat": 48.87, "lon": 2.33 } }
+    },
+    {
+      "name": "manual, lat out of range (95) degrades to auto",
+      "location": "manual",
+      "lat": 95.0,
+      "lon": 2.33,
+      "expected": { "manual": null }
+    },
+    {
+      "name": "manual, missing lon degrades to auto",
+      "location": "manual",
+      "lat": 48.87,
+      "expected": { "manual": null }
+    },
+    {
+      "name": "auto with lat/lon present is still auto (the coordinates are ignored)",
+      "location": "auto",
+      "lat": 48.87,
+      "lon": 2.33,
+      "expected": { "manual": null }
+    },
+    {
+      "name": "unknown location string \"gps\" degrades to auto",
+      "location": "gps",
+      "lat": 48.87,
+      "lon": 2.33,
+      "expected": { "manual": null }
+    }
+  ],
+  "schedule": [
+    {
+      "name": "Paris daynight, morning (before sunrise)",
+      "nowUtc": "2026-06-21T02:00:00Z",
+      "utcOffsetMinutes": 120,
+      "schedule": { "mode": "daynight", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": { "lat": 48.86666666666667, "lon": 2.3333333333333335 },
+      "expected": { "dark": true, "nextTransitionUtc": "2026-06-21T03:47:02Z" }
+    },
+    {
+      "name": "Paris daynight, noon",
+      "nowUtc": "2026-06-21T12:00:00Z",
+      "utcOffsetMinutes": 120,
+      "schedule": { "mode": "daynight", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": { "lat": 48.86666666666667, "lon": 2.3333333333333335 },
+      "expected": { "dark": false, "nextTransitionUtc": "2026-06-21T19:57:57Z" }
+    },
+    {
+      "name": "Paris daynight, night (after sunset, next transition is tomorrow's sunrise)",
+      "nowUtc": "2026-06-21T22:00:00Z",
+      "utcOffsetMinutes": 120,
+      "schedule": { "mode": "daynight", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": { "lat": 48.86666666666667, "lon": 2.3333333333333335 },
+      "expected": { "dark": true, "nextTransitionUtc": "2026-06-22T03:47:17Z" }
+    },
+    {
+      "name": "customTimes 19:00-07:00, 18:59 (still light)",
+      "nowUtc": "2026-03-15T18:59:00Z",
+      "utcOffsetMinutes": 0,
+      "schedule": { "mode": "customTimes", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": null,
+      "expected": { "dark": false, "nextTransitionUtc": "2026-03-15T19:00:00Z" }
+    },
+    {
+      "name": "customTimes 19:00-07:00, 19:00 (start is inclusive)",
+      "nowUtc": "2026-03-15T19:00:00Z",
+      "utcOffsetMinutes": 0,
+      "schedule": { "mode": "customTimes", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": null,
+      "expected": { "dark": true, "nextTransitionUtc": "2026-03-16T07:00:00Z" }
+    },
+    {
+      "name": "customTimes 19:00-07:00, 23:00 (well within the dark window)",
+      "nowUtc": "2026-03-15T23:00:00Z",
+      "utcOffsetMinutes": 0,
+      "schedule": { "mode": "customTimes", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": null,
+      "expected": { "dark": true, "nextTransitionUtc": "2026-03-16T07:00:00Z" }
+    },
+    {
+      "name": "customTimes 19:00-07:00, 06:59 (tail of last night's dark window)",
+      "nowUtc": "2026-03-15T06:59:00Z",
+      "utcOffsetMinutes": 0,
+      "schedule": { "mode": "customTimes", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": null,
+      "expected": { "dark": true, "nextTransitionUtc": "2026-03-15T07:00:00Z" }
+    },
+    {
+      "name": "customTimes 19:00-07:00, 07:00 (end is exclusive)",
+      "nowUtc": "2026-03-15T07:00:00Z",
+      "utcOffsetMinutes": 0,
+      "schedule": { "mode": "customTimes", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": null,
+      "expected": { "dark": false, "nextTransitionUtc": "2026-03-15T19:00:00Z" }
+    },
+    {
+      "name": "customTimes, start == end is an empty interval — always light, no transition",
+      "nowUtc": "2026-03-15T12:00:00Z",
+      "utcOffsetMinutes": 0,
+      "schedule": { "mode": "customTimes", "location": "auto", "customStart": "12:00", "customEnd": "12:00" },
+      "location": null,
+      "expected": { "dark": false, "nextTransitionUtc": null }
+    },
+    {
+      "name": "daynight with location null (Auto failed to resolve) falls back to the fixed 19:00/07:00 customTimes default",
+      "nowUtc": "2026-01-01T20:00:00Z",
+      "utcOffsetMinutes": 0,
+      "schedule": { "mode": "daynight", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": null,
+      "expected": { "dark": true, "nextTransitionUtc": "2026-01-02T07:00:00Z" }
+    },
+    {
+      "name": "polar case: Longyearbyen in June is polar day (always light), next transition is local midnight",
+      "nowUtc": "2026-06-21T12:00:00Z",
+      "utcOffsetMinutes": 0,
+      "schedule": { "mode": "daynight", "location": "auto", "customStart": "19:00", "customEnd": "07:00" },
+      "location": { "lat": 78.2, "lon": 15.6 },
+      "expected": { "dark": false, "nextTransitionUtc": "2026-06-22T00:00:00Z" }
+    }
+  ]
+}

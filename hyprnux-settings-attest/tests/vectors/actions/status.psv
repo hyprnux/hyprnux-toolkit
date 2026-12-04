@@ -1,0 +1,78 @@
+# run-action status lines.
+# Columns: id|line|parsed|exit
+#   line    the line as the helper writes it, without its end of line
+#   parsed  what A::status::Status reads from it, or `invalid` (refused)
+#   exit    the helper's own exit code for that status (`-` for invalid)
+# The helper formats these, the app and run-action-sim parse them.
+done-0|run-action/1 done 0|done 0|0
+done-1|run-action/1 done 1|done 1|1
+done-7|run-action/1 done 7|done 7|7
+done-64|run-action/1 done 64|done 64|64
+done-100|run-action/1 done 100|done 100|100
+done-125|run-action/1 done 125|done 125|125
+timeout|run-action/1 timeout|timeout|1
+after-0-1|run-action/1 after 0 1|after 0 1|1
+after-2-5|run-action/1 after 2 5|after 2 5|1
+after-64-255|run-action/1 after 64 255|after 64 255|1
+after-1-126|run-action/1 after 1 126|after 1 126|1
+after-timeout|run-action/1 after 0 124|after 0 124|1
+after-signal|run-action/1 after 0 128|after 0 128|1
+refused-argv|run-action/1 refused argv|refused argv|1
+refused-exe|run-action/1 refused exe|refused exe|1
+refused-uid|run-action/1 refused uid|refused uid|1
+refused-fds|run-action/1 refused fds|refused fds|1
+refused-limits|run-action/1 refused limits|refused limits|1
+refused-signals|run-action/1 refused signals|refused signals|1
+refused-page-missing|run-action/1 refused page-missing|refused page-missing|1
+refused-duplicate|run-action/1 refused duplicate|refused duplicate|1
+refused-unreadable|run-action/1 refused unreadable|refused unreadable|1
+refused-outcome|run-action/1 refused outcome|refused outcome|1
+refused-digest|run-action/1 refused digest|refused digest|1
+refused-action|run-action/1 refused action|refused action|1
+refused-input|run-action/1 refused input|refused input|1
+refused-stdin|run-action/1 refused stdin|refused stdin|1
+refused-replay|run-action/1 refused replay|refused replay|1
+refused-revoked|run-action/1 refused revoked|refused revoked|1
+refused-reserved|run-action/1 refused reserved|refused reserved|1
+refused-busy|run-action/1 refused busy|refused busy|1
+refused-trust-file|run-action/1 refused trust-file|refused trust-file|1
+refused-state|run-action/1 refused state|refused state|1
+refused-later|run-action/1 refused later|refused later|1
+refused-interpreter|run-action/1 refused interpreter|refused interpreter|1
+refused-script|run-action/1 refused script|refused script|1
+refused-companion|run-action/1 refused companion|refused companion|1
+refused-collision|run-action/1 refused collision|refused collision|1
+failed-spawn|run-action/1 failed spawn|failed spawn|1
+failed-io|run-action/1 failed io|failed io|1
+failed-child-signal|run-action/1 failed child-signal|failed child-signal|1
+failed-child-126|run-action/1 failed child-126|failed child-126|1
+failed-child-130|run-action/1 failed child-130|failed child-130|1
+failed-child-255|run-action/1 failed child-255|failed child-255|1
+done-126|run-action/1 done 126|invalid|-
+done-127|run-action/1 done 127|invalid|-
+done-256|run-action/1 done 256|invalid|-
+done-negative|run-action/1 done -1|invalid|-
+done-plus|run-action/1 done +1|invalid|-
+done-leading-zero|run-action/1 done 07|invalid|-
+done-no-code|run-action/1 done|invalid|-
+done-extra-word|run-action/1 done 0 1|invalid|-
+done-hex|run-action/1 done 0x1|invalid|-
+after-index-big|run-action/1 after 65 1|invalid|-
+after-code-big|run-action/1 after 1 256|invalid|-
+after-missing|run-action/1 after 1|invalid|-
+timeout-extra|run-action/1 timeout now|invalid|-
+refused-unknown|run-action/1 refused nothing|invalid|-
+refused-empty|run-action/1 refused|invalid|-
+refused-case|run-action/1 refused Argv|invalid|-
+failed-child-125|run-action/1 failed child-125|invalid|-
+failed-child-0|run-action/1 failed child-0|invalid|-
+failed-child-big|run-action/1 failed child-256|invalid|-
+failed-unknown|run-action/1 failed boom|invalid|-
+other-version|run-action/2 done 0|invalid|-
+other-prefix|run-action done 0|invalid|-
+no-prefix|done 0|invalid|-
+double-space|run-action/1  done 0|invalid|-
+trailing-space|run-action/1 done 0 |invalid|-
+leading-space| run-action/1 done 0|invalid|-
+empty||invalid|-
+noise|hello|invalid|-

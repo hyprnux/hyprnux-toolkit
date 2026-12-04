@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.hyprnux
+Exec=/usr/lib/xdg-desktop-portal-hyprnux
+SystemdService=xdg-desktop-portal-hyprnux.service

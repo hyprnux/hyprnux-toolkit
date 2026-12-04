@@ -1,0 +1,158 @@
+// Family 8: menus and popovers
+//
+// Opaque surface_popup, radius medium, 1px border_subtle and the Raised shadow. No panel
+// padding beyond 4px at the sides: rows are a 32px pitch, highlighted by a 28px pill
+// (2px above and below, 6px radius, text_primary at 10%); separators in border_subtle.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `menu`,
+// `menuitem`, `popover > contents`, `modelbutton`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// GTK3 has no `popover > contents` node (that is GTK4): the popover itself is
+// `popover.background`. Menus live in their own popup window, whose CSD decoration draws
+// the shadow and the edge; `menu` keeps a border only where there is no decoration (no
+// compositing).
+
+@use 'settings';
+@use 'hx' as *;
+@use 'tokens';
+
+$_r: tokens.$radius-medium;
+// The highlight radius is a literal in hyprnux-ui too (not roundness scaled).
+$_hl-r: 6px;
+$_s: tokens.$radius-small;
+// Raised: 0 6px 20px black, 28% dark / 16% light.
+$_shadow: 0 6px 20px hx-shadow(hx-by-mode(0.28, 0.16));
+$_hl: hx-alpha(text_primary, 0.1);
+
+// --- Menus -----------------------------------------------------------------------------------
+menu,
+.menu,
+.context-menu {
+  padding: 0 4px;
+  border: 1px solid hx(border_subtle);
+  border-radius: $_r;
+  color: hx(text_primary);
+  background-color: hx(surface_popup);
+  background-image: none;
+
+  separator {
+    margin: 4px 0;
+    background-color: hx(border_subtle);
+  }
+}
+
+.csd menu,
+.csd .menu,
+.csd .context-menu {
+  border: none;
+  border-radius: $_r;
+}
+
+// The popup window's decoration is the menu's outer shape.
+.csd.popup decoration,
+menubar .csd.popup decoration {
+  border-radius: $_r;
+  box-shadow: $_shadow, 0 0 0 1px hx(border_subtle);
+}
+
+menu menuitem#{hx-up(1)},
+.menu menuitem#{hx-up(1)},
+.context-menu menuitem#{hx-up(1)} {
+  min-height: 20px;
+  min-width: 40px;
+  padding: 4px 8px;
+  margin: 2px 0;
+  border-radius: $_hl-r;
+  -gtk-outline-radius: $_hl-r;
+  color: hx(text_primary);
+
+  &:hover,
+  &:selected {
+    color: hx(text_primary);
+    background-color: $_hl;
+  }
+  &:disabled {
+    color: hx(text_disabled);
+    background-color: transparent;
+  }
+}
+
+menu > arrow#{hx-up(1)} {
+  background-color: hx(surface_popup);
+  border-color: hx(border_subtle);
+
+  &:hover {
+    background-color: $_hl;
+  }
+}
+
+menuitem accelerator {
+  color: hx(text_tertiary);
+}
+
+// Menu bars are a Thin bar; their items are 32-high pills like menu items.
+menubar > menuitem#{hx-up(1)},
+.menubar > menuitem#{hx-up(1)} {
+  min-height: 16px;
+  padding: 4px 10px;
+  border-radius: $_s;
+  -gtk-outline-radius: $_s;
+
+  &:hover {
+    color: hx(text_primary);
+    background-color: $_hl;
+  }
+  &:disabled {
+    color: hx(text_disabled);
+  }
+}
+
+// --- Popovers ---------------------------------------------------------------------------------
+popover.background,
+.csd popover.background {
+  padding: 0 4px;
+  color: hx(text_primary);
+  background-color: hx(surface_popup);
+  background-clip: padding-box;
+  border: 1px solid hx(border_subtle);
+  border-radius: $_r;
+  -gtk-outline-radius: $_r;
+  box-shadow: $_shadow;
+
+  separator {
+    margin: 4px 0;
+    background-color: hx(border_subtle);
+  }
+  list separator {
+    margin: 0;
+  }
+}
+
+// Popover menus (GtkPopoverMenu, GMenuModel): items are the same 32-pitch rows.
+modelbutton.flat,
+.menuitem.button.flat {
+  min-height: 28px;
+  margin: 2px 0;
+  padding-left: 8px;
+  padding-right: 8px;
+  border-radius: $_hl-r;
+  -gtk-outline-radius: $_hl-r;
+  color: hx(text_primary);
+
+  // No distinct pressed state in hyprnux-ui.
+  &:hover,
+  &:selected,
+  &:active,
+  &:checked {
+    color: hx(text_primary);
+    background-color: $_hl;
+    background-image: none;
+  }
+  &:disabled,
+  &:disabled label {
+    color: hx(text_disabled);
+  }
+}

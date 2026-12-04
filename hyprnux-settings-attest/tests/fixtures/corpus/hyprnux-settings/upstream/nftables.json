@@ -1,0 +1,96 @@
+{
+  "id": "firewall",
+  "name": "$settings.firewall.name",
+  "icon": "shield",
+  "category": "System",
+  "order": 105,
+  "condition": { "present": { "file": "/usr/lib/hyprnux/firewall/hyprnux.nft" } },
+  "sections": [
+    {
+      "id": "status",
+      "title": "$settings.firewall.section.status",
+      "store": "firewall",
+      "controls": [
+        {
+          "type": "info",
+          "key": "state",
+          "label": "$settings.firewall.state.label",
+          "info": "$settings.firewall.state.info",
+          "condition": { "key": "state", "ne": null },
+          "options": [
+            { "value": "on", "label": "$settings.firewall.state.on" },
+            { "value": "off", "label": "$settings.firewall.state.off" },
+            { "value": "error", "label": "$settings.firewall.state.error" }
+          ]
+        },
+        {
+          "type": "info",
+          "key": "startsAtBoot",
+          "label": "$settings.firewall.startsAtBoot.label",
+          "advanced": true,
+          "condition": { "key": "startsAtBoot", "ne": null },
+          "options": [
+            { "value": true, "label": "$settings.firewall.startsAtBoot.yes" },
+            { "value": false, "label": "$settings.firewall.startsAtBoot.no" }
+          ]
+        },
+        {
+          "type": "info",
+          "key": "otherFiles",
+          "label": "$settings.firewall.otherFiles.label",
+          "info": "$settings.firewall.otherFiles.info",
+          "condition": { "all": [{ "key": "otherFiles", "ne": null }, { "key": "otherFiles", "ne": 0 }] }
+        }
+      ]
+    },
+    {
+      "id": "incoming",
+      "title": "$settings.firewall.section.incoming",
+      "elevated": true,
+      "store": "firewall",
+      "condition": { "key": "available", "eq": true },
+      "enabledWhen": { "key": "adminFile", "eq": false },
+      "disabledReason": "$settings.firewall.setByAdmin",
+      "savedLabel": "$settings.firewall.saved",
+      "controls": [
+        {
+          "type": "list",
+          "key": "local",
+          "label": "$settings.firewall.local.label",
+          "info": "$settings.firewall.local.info",
+          "addLabel": "$settings.firewall.add"
+        },
+        {
+          "type": "list",
+          "key": "anywhere",
+          "label": "$settings.firewall.anywhere.label",
+          "info": "$settings.firewall.anywhere.info",
+          "addLabel": "$settings.firewall.add",
+          "advanced": true
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$settings.firewall.anywhere.open",
+          "condition": { "key": "openToAll", "eq": true }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$settings.firewall.invalid",
+          "values": { "entry": "invalidEntry" },
+          "condition": { "key": "invalidEntry", "ne": null }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$settings.firewall.tooMany",
+          "condition": { "key": "tooMany", "eq": true }
+        }
+      ]
+    }
+  ]
+}

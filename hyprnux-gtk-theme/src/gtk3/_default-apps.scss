@@ -1,0 +1,125 @@
+// Applications Hyprnux ships by default: today only Nemo.
+//
+// Why this file exists: the rule of the theme is generic selectors only, and it holds
+// everywhere else. But a file manager is the app people look at most, and its structure
+// (a content pane that is a plain unframed scroller, a places sidebar that is a tree view
+// inside a viewport) cannot become the Hyprnux look through generic rules alone. The
+// apps Hyprnux installs get the exact look designed for the file manager.
+// Upstream adw-gtk3 keeps the
+// same kind of partial (`upstream/sass/_apps.scss`, "3rd party application style fixes").
+//
+// Rules of this file:
+// - every selector must be harmless if the app changes its widget tree: it stops
+//   matching and the generic theme applies. Nothing here may be needed for the theme to
+//   be correct;
+// - no rule for an app Hyprnux does not ship. A rule that only works for another
+//   application is a maintenance debt: if a family cannot be styled generically it stays
+//   inherited (docs/third-party-theming.md,
+//   "What does the theme draw, and what does it inherit?");
+// - colors from `hx()` and radii from the tokens, like every partial.
+//
+// The file is not named `_apps.scss` on purpose: upstream's own `_apps` is `@use`d by
+// `_theme.scss`, and Sass resolves a bare `@use 'apps'` relative to the importing
+// file first, so a partial of that name here would replace upstream's.
+
+@use 'hx' as *;
+@use 'tokens';
+
+$_m: tokens.$radius-medium;
+
+// --- Nemo: the content pane is a Regular card -------------------------------------------
+// The pane's scroller has no frame (shadow-type "none"), so the generic card rule of
+// `_surfaces.scss` does not see it. Same card as a framed scroller: Regular tint, medium
+// radius, 1px border_subtle edge, a small margin so it floats over the window glass.
+// The views inside have no fill of their own, or the tint would be applied twice; the
+// selected and hovered states keep the fills of `_lists-selection.scss`. Descendant
+// selectors, not `>`: see the note in `_surfaces.scss`.
+.nemo-window .nemo-window-pane scrolledwindow {
+  margin: 4px 10px 8px 4px;
+  // The view's own window is a square that would cover the rounded corners: keep it
+  // away from them so the card paints its corners itself.
+  padding: 4px;
+  background-color: hx(surface_regular);
+  background-clip: padding-box;
+  border: 1px solid hx(border_subtle);
+  border-radius: $_m;
+  -gtk-outline-radius: $_m;
+}
+
+.nemo-window .nemo-window-pane scrolledwindow .view:not(:selected):not(:hover),
+.nemo-window .nemo-window-pane scrolledwindow iconview:not(:selected):not(:hover),
+.nemo-window .nemo-window-pane scrolledwindow treeview:not(:selected):not(:hover),
+.nemo-window .nemo-window-pane scrolledwindow viewport {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+// The pane that does not have the focus in a two-pane window is one tier less dense
+// (upstream shades its view with the backdrop color).
+.nemo-window .nemo-inactive-pane scrolledwindow {
+  background-color: hx(surface_thin);
+}
+
+// --- Nemo: the places sidebar --------------------------------------------------------------
+// The sidebar is a tree view in a viewport in a framed scroller. It takes the sidebar's
+// Thin tint (everything inside is transparent) and selects like a nav item: accent
+// container fill, primary text, medium radius. A tree view cannot inset its own rows, so
+// the scroller carries the padding that makes the pill float.
+.nemo-window .sidebar scrolledwindow.frame.nemo-places-sidebar {
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  padding: 0 6px;
+}
+
+.nemo-window .sidebar viewport.frame box.vertical treeview.view.places-treeview {
+  background-color: transparent;
+  background-image: none;
+  border-radius: $_m;
+  -gtk-outline-radius: $_m;
+
+  &:selected,
+  &:selected:focus,
+  &:selected:backdrop {
+    color: hx(text_primary);
+    background-color: hx(accent_container);
+    background-image: none;
+    box-shadow: none;
+  }
+
+  &:selected:hover {
+    background-image: hx-overlay(hover);
+  }
+
+  &:not(:selected):not(:backdrop):hover {
+    background-color: hx(hover);
+    background-image: none;
+  }
+}
+
+// --- Nemo: the path bar -------------------------------------------------------------------
+// Crumbs are flat buttons; the current one reads like a selected nav item. Out-weighs the
+// generic toolbar button rules of `_buttons.scss` (`hx-up(4)`).
+.nemo-window .path-bar button#{hx-up(6)},
+.nemo-window .path-bar-box button#{hx-up(6)} {
+  background-color: transparent;
+  background-image: none;
+  border-color: transparent;
+  border-radius: $_m;
+  -gtk-outline-radius: $_m;
+  box-shadow: none;
+
+  &:hover {
+    background-color: hx(hover);
+  }
+
+  &:checked {
+    color: hx(text_primary);
+    background-color: hx(accent_container);
+  }
+
+  &:checked:hover {
+    background-image: hx-overlay(hover);
+  }
+}

@@ -1,0 +1,149 @@
+# run-action command lines.
+# Columns: id|args|expect
+#   args    the arguments after argv[0], separated by one space; inside one:
+#           \s space, \p pipe, \n line feed, \\ backslash, \uXXXX and
+#           \UXXXXXXXX a character, and a lone \e the empty argument
+#   expect  run, accept, pin or forget (accepted, and the line written
+#           again from what was read must equal args), or `refused <word>`
+#           with the status word the helper answers (argv or reserved)
+# A.argv parses these, and so do the app's mirror validation, run-action
+# and run-action-sim.
+run-verified-no-inputs|verified v1 com.example.app wifi connect 0123456789abcdef|run
+run-unverified|unverified v1 com.example.app wifi connect 0123456789abcdef|run
+run-builtin|verified v1 org.hyprnux.settings builtin-avahi turnOn 0123456789abcdef|run
+run-builtin-login-screen|verified v1 org.hyprnux.settings builtin-login-screen replace 0123456789abcdef|run
+run-dotted-action|verified v1 com.example.app net-box_2 hostName.apply 0123456789abcdef|run
+run-dashed-action|verified v1 com.example.app wifi trash.empty-all 0123456789abcdef|run
+run-two-inputs-sorted|verified v1 com.example.app wifi connect 0123456789abcdef count=3 flag=true|run
+run-value-with-spaces|verified v1 com.example.app wifi connect 0123456789abcdef label=a\sb\sc|run
+run-value-with-equals|verified v1 com.example.app wifi connect 0123456789abcdef label=a=b=c|run
+run-value-with-pipe|verified v1 com.example.app wifi connect 0123456789abcdef label=a\pb|run
+run-value-with-backslash|verified v1 com.example.app wifi connect 0123456789abcdef label=a\\b|run
+run-empty-value|verified v1 com.example.app wifi connect 0123456789abcdef label=|run
+run-unicode-value|verified v1 com.example.app wifi connect 0123456789abcdef label=héllo\s日本語|run
+run-set-value|verified v1 com.example.app wifi connect 0123456789abcdef many=x,y,z|run
+run-nbsp-value|verified v1 com.example.app wifi connect 0123456789abcdef label=a b|run
+run-dot-page-id-v1|verified v1 com.example.app 0 go 0123456789abcdef|run
+run-name-with-digits|verified v1 com.example.app wifi connect 0123456789abcdef a1b2=1|run
+run-32-char-name|verified v1 com.example.app wifi connect 0123456789abcdef abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=1|run
+run-long-value|verified v1 com.example.app wifi connect 0123456789abcdef label=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|run
+accept-one|accept-page v1 com.example.app wifi:0123456789abcdef|accept
+accept-two|accept-page v1 com.example.app wifi:0123456789abcdef vpn:0123456789abcdef|accept
+accept-revoked|accept-page v1 com.example.app wifi:0123456789abcdef:revoked-malicious|accept
+accept-every-reason|accept-page v1 com.example.app p0:0123456789abcdef:revoked-key-compromise p1:0123456789abcdef:revoked-malicious p2:0123456789abcdef:revoked-vulnerable p3:0123456789abcdef:revoked-superseded p4:0123456789abcdef:revoked-pipeline-defect p5:0123456789abcdef:revoked-publisher-removed p6:0123456789abcdef:revoked-other|accept
+accept-folder|accept-page v1 folder:my-pages Keyboard.Layout:0123456789abcdef|accept
+accept-folder-dots|accept-page v1 folder:my.pages_2+x@y a:0123456789abcdef|accept
+accept-32-entries|accept-page v1 com.example.app p0:0123456789abcdef p1:0123456789abcdef p2:0123456789abcdef p3:0123456789abcdef p4:0123456789abcdef p5:0123456789abcdef p6:0123456789abcdef p7:0123456789abcdef p8:0123456789abcdef p9:0123456789abcdef p10:0123456789abcdef p11:0123456789abcdef p12:0123456789abcdef p13:0123456789abcdef p14:0123456789abcdef p15:0123456789abcdef p16:0123456789abcdef p17:0123456789abcdef p18:0123456789abcdef p19:0123456789abcdef p20:0123456789abcdef p21:0123456789abcdef p22:0123456789abcdef p23:0123456789abcdef p24:0123456789abcdef p25:0123456789abcdef p26:0123456789abcdef p27:0123456789abcdef p28:0123456789abcdef p29:0123456789abcdef p30:0123456789abcdef p31:0123456789abcdef|accept
+pin-one|pin-page v1 com.example.app wifi:0123456789abcdef|pin
+pin-folder|pin-page v1 folder:my-pages wifi:0123456789abcdef|pin
+forget-app|forget-page v1 com.example.app|forget
+forget-folder|forget-page v1 folder:my-pages|forget
+forget-reserved-allowed|forget-page v1 org.hyprnux.settings|forget
+forget-reserved-folder-allowed|forget-page v1 folder:hyprnux-pets|forget
+no-args||refused argv
+verb-only|verified|refused argv
+unknown-verb|run v1 com.example.app wifi go 0123456789abcdef|refused argv
+verb-case|Verified v1 com.example.app wifi go 0123456789abcdef|refused argv
+empty-verb|\e v1 com.example.app wifi connect 0123456789abcdef|refused argv
+version-v2|verified v2 com.example.app wifi go 0123456789abcdef|refused argv
+version-missing|verified com.example.app wifi go 0123456789abcdef|refused argv
+version-case|verified V1 com.example.app wifi go 0123456789abcdef|refused argv
+run-too-short|verified v1 com.example.app wifi go|refused argv
+run-app-path|verified v1 ../x wifi go 0123456789abcdef|refused argv
+run-app-slash|verified v1 com.example/app wifi go 0123456789abcdef|refused argv
+run-app-absolute|verified v1 /etc wifi go 0123456789abcdef|refused argv
+run-app-dot|verified v1 . wifi go 0123456789abcdef|refused argv
+run-app-dotdot|verified v1 .. wifi go 0123456789abcdef|refused argv
+run-app-one-label|verified v1 com wifi go 0123456789abcdef|refused argv
+run-app-uppercase|verified v1 com.Example.app wifi go 0123456789abcdef|refused argv
+run-app-folder-key|verified v1 folder:my-pages wifi go 0123456789abcdef|refused argv
+run-app-empty|verified v1 \e wifi go 0123456789abcdef|refused argv
+run-page-slash|verified v1 com.example.app a/b go 0123456789abcdef|refused argv
+run-page-dotdot|verified v1 com.example.app .. go 0123456789abcdef|refused argv
+run-page-uppercase|verified v1 com.example.app Wifi go 0123456789abcdef|refused argv
+run-page-locales|verified v1 com.example.app locales go 0123456789abcdef|refused argv
+run-page-empty|verified v1 com.example.app \e go 0123456789abcdef|refused argv
+run-page-too-long|verified v1 com.example.app aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa go 0123456789abcdef|refused argv
+builtin-under-other-app|verified v1 com.example.app builtin-avahi go 0123456789abcdef|refused argv
+builtin-bare-prefix|verified v1 org.hyprnux.settings builtin- go 0123456789abcdef|refused argv
+builtin-uppercase|verified v1 org.hyprnux.settings builtin-A go 0123456789abcdef|refused argv
+run-action-uppercase-first|verified v1 com.example.app wifi Go 0123456789abcdef|refused argv
+run-action-underscore|verified v1 com.example.app wifi go_now 0123456789abcdef|refused argv
+run-action-trailing-dot|verified v1 com.example.app wifi go. 0123456789abcdef|refused argv
+run-action-empty|verified v1 com.example.app wifi \e 0123456789abcdef|refused argv
+run-action-slash|verified v1 com.example.app wifi a/b 0123456789abcdef|refused argv
+digest-short|verified v1 com.example.app wifi go 0123456789abcde|refused argv
+digest-long|verified v1 com.example.app wifi go 0123456789abcdef0|refused argv
+digest-uppercase|verified v1 com.example.app wifi go 0123456789ABCDEF|refused argv
+digest-nonhex|verified v1 com.example.app wifi go 0123456789abcdeg|refused argv
+digest-empty|verified v1 com.example.app wifi go \e|refused argv
+input-without-equals|verified v1 com.example.app wifi connect 0123456789abcdef flag|refused argv
+input-empty-name|verified v1 com.example.app wifi connect 0123456789abcdef =1|refused argv
+input-uppercase-name|verified v1 com.example.app wifi connect 0123456789abcdef Flag=1|refused argv
+input-token-name|verified v1 com.example.app wifi connect 0123456789abcdef token=1|refused argv
+input-digit-first|verified v1 com.example.app wifi connect 0123456789abcdef 1a=1|refused argv
+input-dash-name|verified v1 com.example.app wifi connect 0123456789abcdef a-b=1|refused argv
+input-33-char-name|verified v1 com.example.app wifi connect 0123456789abcdef abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=1|refused argv
+input-unsorted|verified v1 com.example.app wifi connect 0123456789abcdef flag=true count=3|refused argv
+input-repeated|verified v1 com.example.app wifi connect 0123456789abcdef flag=true flag=false|refused argv
+input-separated-repeat|verified v1 com.example.app wifi connect 0123456789abcdef a=1 b=2 a=3|refused argv
+input-empty-arg|verified v1 com.example.app wifi connect 0123456789abcdef \e|refused argv
+input-leading-space-name|verified v1 com.example.app wifi connect 0123456789abcdef \sa=1|refused argv
+value-lf|verified v1 com.example.app wifi connect 0123456789abcdef label=a\nb|refused argv
+value-tab|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u0009b|refused argv
+value-nul|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u0000b|refused argv
+value-esc|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u001bb|refused argv
+value-del|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u007fb|refused argv
+value-c1|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u009bb|refused argv
+value-rlo|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u202eb|refused argv
+value-lri|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u2066b|refused argv
+value-zwsp|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u200bb|refused argv
+value-zwnj|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u200cb|refused argv
+value-ls|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u2028b|refused argv
+value-ps|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u2029b|refused argv
+value-bom|verified v1 com.example.app wifi connect 0123456789abcdef label=a\ufeffb|refused argv
+value-shy|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u00adb|refused argv
+value-tag|verified v1 com.example.app wifi connect 0123456789abcdef label=a\U000e0041b|refused argv
+value-alm|verified v1 com.example.app wifi connect 0123456789abcdef label=a\u061cb|refused argv
+name-bidi|verified v1 com.example.app wifi connect 0123456789abcdef a\u202e=1|refused argv
+app-bidi|verified v1 com.exa\u202emple.app wifi go 0123456789abcdef|refused argv
+action-zwsp|verified v1 com.example.app wifi go\u200b 0123456789abcdef|refused argv
+verb-bom|\ufeffverified v1 com.example.app wifi connect 0123456789abcdef|refused argv
+value-too-long|verified v1 com.example.app wifi connect 0123456789abcdef label=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|refused argv
+too-many-args|verified v1 com.example.app wifi connect 0123456789abcdef aaa=0 aab=1 aac=2 aad=3 aae=4 aaf=5 aag=6 aah=7 aai=8 aaj=9 aak=10 aal=11 aam=12 aan=13 aao=14 aap=15 aaq=16 aar=17 aas=18 aat=19 aau=20 aav=21 aaw=22 aax=23 aay=24 aaz=25 aba=26 abb=27 abc=28 abd=29 abe=30 abf=31 abg=32 abh=33 abi=34 abj=35 abk=36 abl=37 abm=38 abn=39 abo=40 abp=41 abq=42 abr=43 abs=44 abt=45 abu=46 abv=47 abw=48 abx=49 aby=50 abz=51 aca=52 acb=53 acc=54 acd=55 ace=56 acf=57 acg=58 ach=59 aci=60 acj=61 ack=62 acl=63 acm=64 acn=65 aco=66 acp=67 acq=68 acr=69 acs=70 act=71 acu=72 acv=73 acw=74 acx=75 acy=76 acz=77 ada=78 adb=79|refused argv
+accept-no-entry|accept-page v1 com.example.app|refused argv
+accept-no-app|accept-page v1|refused argv
+accept-33-entries|accept-page v1 com.example.app p0:0123456789abcdef p1:0123456789abcdef p2:0123456789abcdef p3:0123456789abcdef p4:0123456789abcdef p5:0123456789abcdef p6:0123456789abcdef p7:0123456789abcdef p8:0123456789abcdef p9:0123456789abcdef p10:0123456789abcdef p11:0123456789abcdef p12:0123456789abcdef p13:0123456789abcdef p14:0123456789abcdef p15:0123456789abcdef p16:0123456789abcdef p17:0123456789abcdef p18:0123456789abcdef p19:0123456789abcdef p20:0123456789abcdef p21:0123456789abcdef p22:0123456789abcdef p23:0123456789abcdef p24:0123456789abcdef p25:0123456789abcdef p26:0123456789abcdef p27:0123456789abcdef p28:0123456789abcdef p29:0123456789abcdef p30:0123456789abcdef p31:0123456789abcdef p32:0123456789abcdef|refused argv
+accept-duplicate-page|accept-page v1 com.example.app wifi:0123456789abcdef wifi:0123456789abcdef|refused argv
+accept-bad-app|accept-page v1 ../x wifi:0123456789abcdef|refused argv
+accept-folder-dot|accept-page v1 folder:.hidden wifi:0123456789abcdef|refused argv
+accept-folder-slash|accept-page v1 folder:a/b wifi:0123456789abcdef|refused argv
+accept-folder-empty|accept-page v1 folder: wifi:0123456789abcdef|refused argv
+accept-folder-dotdot|accept-page v1 folder:.. wifi:0123456789abcdef|refused argv
+accept-folder-nested|accept-page v1 folder:folder:a wifi:0123456789abcdef|refused argv
+accept-entry-no-digest|accept-page v1 com.example.app wifi|refused argv
+accept-entry-short-digest|accept-page v1 com.example.app wifi:0123|refused argv
+accept-entry-bad-token|accept-page v1 com.example.app wifi:0123456789abcdef:malicious|refused argv
+accept-entry-bad-reason|accept-page v1 com.example.app wifi:0123456789abcdef:revoked-bogus|refused argv
+accept-entry-empty-reason|accept-page v1 com.example.app wifi:0123456789abcdef:revoked-|refused argv
+accept-entry-extra-part|accept-page v1 com.example.app wifi:0123456789abcdef:revoked-other:x|refused argv
+accept-entry-builtin|accept-page v1 com.example.app builtin-avahi:0123456789abcdef|refused argv
+accept-entry-slash|accept-page v1 com.example.app a/b:0123456789abcdef|refused argv
+accept-entry-dotfile|accept-page v1 com.example.app .a:0123456789abcdef|refused argv
+accept-reserved-org-hyprnux|accept-page v1 org.hyprnux.settings wifi:0123456789abcdef|refused reserved
+accept-reserved-org-hyprnux-bare|accept-page v1 org.hyprnux wifi:0123456789abcdef|refused reserved
+accept-reserved-hyprnux-first-label|accept-page v1 hyprnux.example wifi:0123456789abcdef|refused reserved
+accept-reserved-hyprnux-prefix-label|accept-page v1 hyprnuxpets.app wifi:0123456789abcdef|refused reserved
+accept-reserved-folder|accept-page v1 folder:hyprnux-pets wifi:0123456789abcdef|refused reserved
+accept-reserved-folder-exact|accept-page v1 folder:hyprnux wifi:0123456789abcdef|refused reserved
+pin-reserved|pin-page v1 org.hyprnux.configs wifi:0123456789abcdef|refused reserved
+pin-reserved-folder|pin-page v1 folder:hyprnux-login a:0123456789abcdef|refused reserved
+pin-no-entry|pin-page v1 com.example.app|refused argv
+pin-duplicate|pin-page v1 com.example.app a:0123456789abcdef b:0123456789abcdef a:0123456789abcdef|refused argv
+forget-no-app|forget-page v1|refused argv
+forget-two-apps|forget-page v1 com.example.app com.example.other|refused argv
+forget-bad-app|forget-page v1 a/b|refused argv
+forget-dotdot|forget-page v1 ..|refused argv
+forget-folder-slash|forget-page v1 folder:a/b|refused argv
+forget-entry-given|forget-page v1 com.example.app wifi:0123456789abcdef|refused argv
+forget-empty|forget-page v1 \e|refused argv

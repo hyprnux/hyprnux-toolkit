@@ -1,0 +1,30 @@
+[package]
+name = "xdg-desktop-portal-hyprnux"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+authors = ["Hyprnux Team"]
+description = "xdg-desktop-portal Settings backend publishing Hyprnux's appearance (color scheme, accent, contrast, reduced motion)"
+
+[[bin]]
+name = "xdg-desktop-portal-hyprnux"
+path = "src/main.rs"
+
+[dependencies]
+# The one source of truth for what the desktop looks like: the same
+# appearance.json cascade, day/night evaluation and accent resolution every
+# Hyprnux app uses. No iced, no UI toolkit.
+hyprnux-appearance = { path = "../hyprnux-appearance" }
+# Blocking API only: the daemon is a plain poll() loop, no async runtime of
+# its own.
+zbus = "5"
+libc = "0.2"
+serde_json = "1.0"
+thiserror = "2"
+anyhow = "1"
+
+[dev-dependencies]
+# Every test's own scratch folder (`hyprnux_appearance::testing::ScratchDir`):
+# the watch tests' folders and the private-bus fixture's config, state and
+# data homes, each removed when the test is done.
+hyprnux-appearance = { path = "../hyprnux-appearance", features = ["test-support"] }

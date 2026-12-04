@@ -1,0 +1,16 @@
+[Unit]
+Description=Portal service (Hyprnux appearance settings)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.hyprnux
+ExecStart=/usr/lib/xdg-desktop-portal-hyprnux
+Restart=on-failure
+# It only reads the user's appearance files and talks on the session bus.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

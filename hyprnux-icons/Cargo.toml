@@ -1,0 +1,49 @@
+[package]
+name = "hyprnux-icons"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "An app's Icon= value to a small RGBA bitmap: freedesktop icon theme lookup and bounded PNG/SVG rasterizing"
+publish = false
+
+[dependencies]
+# SVG icons are parsed and drawn here (no `<image>` href resolved, no font
+# loaded). The version iced pulls into the Settings tree, so no new crate
+# there; `resvg::usvg` and `resvg::tiny_skia` come with it.
+resvg = { version = "0.45.1", default-features = false }
+# PNG icons, decoded under `image::Limits`. PNG only.
+image = { version = "0.25", default-features = false, features = ["png"] }
+# `O_NONBLOCK | O_CLOEXEC` for the one open of each icon file.
+libc = "0.2"
+# JPEG XL icons (AppStream's cached icons ship as `.jxl` only), behind the
+# `jxl` feature. Pure Rust, no default feature: no rayon pool, no colour
+# management crate. Pinned here and by the lock; a bump is a commit of its
+# own.
+jxl-oxide = { version = "=0.12.6", default-features = false, optional = true }
+
+[features]
+default = []
+# TEST ONLY. Exports `render`, the unbounded rasterizer, for tests whose
+# icons are known fixtures. Never enable it outside `[dev-dependencies]`:
+# an icon from a `.desktop` file, a theme or a package goes through
+# `render_bounded`.
+unbounded-render = []
+# Decodes JPEG XL in `render_bounded` (`ResolvedIcon::Jxl`). Off by
+# default: only a caller that reads root's cached catalog icons enables it.
+jxl = ["dep:jxl-oxide"]
+# TEST ONLY. `test_data`: the path of the fixtures, for other crates'
+# tests. Turned on in dev-dependencies only, never in a build that ships
+# (checked by a test of the Hyprnux meta repository).
+test-data = []
+
+[dev-dependencies]
+# Test folders (`testing::ScratchDir`), shared with the other Hyprnux crates.
+hyprnux-appearance = { path = "../hyprnux-appearance", features = ["test-support"] }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

@@ -1,0 +1,74 @@
+// Access to the Hyprnux values from the override partials.
+//
+// The values live in GTK named colors (`@hx_<mode>_<key>`, see
+// `_named-colors.scss`), never as literals, so the values file the generator writes
+// can redefine them at runtime. `hx()` expands to the name of the variant being
+// compiled: the dark theme reads `@hx_dark_*`, the light theme `@hx_light_*`.
+
+@use 'sass:string';
+@use 'settings';
+@use 'functions' as fn;
+
+// hx(accent_strong) -> @hx_dark_accent_strong
+@function hx($key) {
+  @return string.unquote('@hx_#{settings.$variant}_#{$key}');
+}
+
+// hx-alpha(hover, .5) -> alpha(@hx_dark_hover, 0.5)
+@function hx-alpha($key, $alpha) {
+  @return fn.gtkalpha(hx($key), $alpha);
+}
+
+// hx-mix(accent, white, 20%) -> mix(@hx_dark_accent, white, 0.8), the same
+// argument convention as upstream's gtkmix().
+@function hx-mix($key, $other, $ratio) {
+  @return fn.gtkmix(hx($key), $other, $ratio);
+}
+
+// A tint painted over a control's own fill (`background-color` stays underneath), so
+// hover and pressed read as "overlay on top of the fill" like in hyprnux-ui.
+// hx-overlay(hover) -> image(@hx_dark_hover)
+@function hx-overlay($key) {
+  @return string.unquote('image(#{hx($key)})');
+}
+
+// One number for dark, another for light (alphas that differ per mode in hyprnux-ui).
+@function hx-by-mode($dark, $light) {
+  @if settings.$variant == dark {
+    @return $dark;
+  }
+  @return $light;
+}
+
+// hyprnux-ui's "mix N% toward white (dark) / black (light)" for hover on solid fills:
+// a tint painted over the fill, so it works on any color.
+@function hx-lift($alpha) {
+  @if settings.$variant == dark {
+    @return string.unquote('image(alpha(white, #{$alpha}))');
+  }
+  @return string.unquote('image(rgba(0, 0, 0, #{$alpha}))');
+}
+
+// Drop shadows are black at some alpha in every mode; the spec has no shadow token.
+@function hx-shadow($alpha) {
+  @return string.unquote('rgba(0, 0, 0, #{$alpha})');
+}
+
+// Specificity raiser: n x `:not(.hx-)`. No element has that class, so it only adds
+// weight to a selector, the way upstream uses `:not(:only-child)`. GTK3 has no cascade
+// layers and adw-gtk3 styles the same widget through many chained selectors (header
+// bars, popovers, lists, dialogs); this keeps one generic rule instead of one per
+// context. Use it as `button#{hx-up(3)}`.
+@function hx-up($n) {
+  $s: '';
+  @for $i from 1 through $n {
+    $s: $s + ':not(.hx-)';
+  }
+  @return $s;
+}
+
+// The knob of switches and scales is white in every mode, translucent when dimmed.
+// (Sass has its own `alpha()`, so the GTK function is written out.)
+@function hx-white($alpha) {
+  @return string.unquote('alpha(white, #{$alpha})');
+}

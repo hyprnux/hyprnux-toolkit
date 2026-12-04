@@ -1,0 +1,45 @@
+[package]
+name = "hyprnux-policy"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "Reads an administrator locks file that pins config keys, with the same verdict for every caller"
+publish = false
+
+[dependencies]
+# The JSON parser. `serde_core` (its trait crate, already under serde_json)
+# is named only to write the strict visitor (duplicate keys, depth), so the
+# dependency tree does not grow.
+serde_json = "1.0"
+serde_core = { version = "1.0", default-features = false, features = ["std"] }
+# openat / fstat / geteuid without unsafe code (linux_raw backend, no libc).
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "process"] }
+# The attestation core: every rule of the page
+# verifier (`attestation`), which this crate only feeds with bytes it read
+# the trusted way and with `gpgv`'s verdicts. Only with the `attestation`
+# feature, so the root helpers, the store and beam never link it.
+hyprnux-settings-attest = { path = "../hyprnux-settings-attest", optional = true }
+
+[features]
+default = []
+# TEST ONLY. Exposes `Trust::for_tests`, which trusts another owner and a
+# directory standing in for `/`. Never enable it in a shipped build.
+test-trust = []
+# The page verifier (`attestation` module). Off by
+# default: only hyprnux-settings enables it.
+attestation = ["dep:hyprnux-settings-attest"]
+# TEST ONLY. `test_data`: the shared vectors' paths, and with `test-trust`
+# their runner, for other crates' tests. Turned on in dev-dependencies
+# only, never in a build that ships (checked by a test of the Hyprnux meta
+# repository).
+test-data = []
+
+[dev-dependencies]
+# The integration tests build the library with the test seam and the page
+# verifier on.
+hyprnux-policy = { path = ".", features = ["test-trust", "attestation"] }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

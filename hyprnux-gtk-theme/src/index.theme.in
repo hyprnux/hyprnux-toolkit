@@ -1,0 +1,6 @@
+[X-GNOME-Metatheme]
+Name=@VariantThemeName@
+Type=X-GNOME-Metatheme
+Comment=Hyprnux GTK theme, built on adw-gtk3
+Encoding=UTF-8
+GtkTheme=@VariantThemeName@

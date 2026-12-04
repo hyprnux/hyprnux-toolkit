@@ -1,0 +1,1041 @@
+{
+  "_comment": "Executable spec for glass::looks::migrate_glass_json, computed by an independent Python model of the spec, and checked by glass::looks tests: `old` is a preset-model \"glass\" section, `expected` the looks-model section it migrates to.",
+  "_shape": "Float fields of a migrated look are written as the shortest decimal of their f32 value, colors as #RRGGBBAA, xray as 0 or 1. `windowParity`, when present, lists app ids for which the migrated section resolves slot apps exactly like the old section resolves role window, in both themes.",
+  "vectors": [
+    {
+      "name": "real-world section: a user preset for one app, tombstones, the default preset",
+      "old": {
+        "apps": {
+          "foot": "test",
+          "hyprnux-settings": null
+        },
+        "layers": {
+          "quickshell:bar": null
+        },
+        "materials": {
+          "test--window": {
+            "inherits": "window",
+            "light": {
+              "blur_iterations": 2,
+              "chromatic_aberration": 0.0,
+              "lens_distortion": 0.4000000059604645,
+              "self_sample": 0.0,
+              "tint_color": "#141424B5",
+              "xray": 0
+            }
+          }
+        },
+        "preset": "hyprnux",
+        "presets": {
+          "contraste-lev-copie": null,
+          "test": {
+            "description": "",
+            "inherits": "hyprnux",
+            "label": "Terminal",
+            "roles": {
+              "window": "test--window"
+            }
+          }
+        }
+      },
+      "expected": {
+        "apps": {
+          "foot": "test"
+        },
+        "looks": {
+          "test": {
+            "label": "Terminal",
+            "blur_strength": 1.4,
+            "blur_iterations": 2,
+            "refraction_strength": 2.0,
+            "refraction_flow": 0.7,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.0,
+            "lens_distortion": 0.4,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 1.2,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.5,
+            "bevel_size": 4.0,
+            "bevel_tint": 0.5,
+            "bevel_color": "#00000000",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.02,
+            "vibrancy_darkness": 0.0,
+            "self_sample": 0.0,
+            "noise_strength": 0.0,
+            "xray": 0,
+            "dark": {
+              "tint_color": "#4A5B6F22",
+              "brightness": 0.76,
+              "contrast": 1.1,
+              "saturation": 0.6,
+              "vibrancy": 1.5,
+              "adaptive_dim": 0.2,
+              "adaptive_boost": 0.04
+            },
+            "light": {
+              "tint_color": "#141424B5",
+              "brightness": 1.1,
+              "contrast": 0.9,
+              "saturation": 0.9,
+              "vibrancy": 0.12,
+              "adaptive_dim": 0.05,
+              "adaptive_boost": 0.1
+            }
+          }
+        }
+      },
+      "windowParity": [
+        "foot",
+        "hyprnux-settings",
+        "kitty"
+      ]
+    },
+    {
+      "name": "empty section",
+      "old": {},
+      "expected": {},
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "the default preset alone leaves no slots",
+      "old": {
+        "preset": "hyprnux"
+      },
+      "expected": {},
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "clear_menus leaves no slots (menus are fixed)",
+      "old": {
+        "preset": "clear_menus"
+      },
+      "expected": {},
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "a built-in preset fills every slot; default names and tombstones are dropped",
+      "old": {
+        "preset": "frosted",
+        "apps": {
+          "a": "clear",
+          "b": "hyprnux",
+          "c": "clear_menus",
+          "d": null,
+          "e": "no-such"
+        },
+        "layers": {
+          "quickshell:bar": "pomme",
+          "quickshell:osd": "hyprnux"
+        }
+      },
+      "expected": {
+        "default": "frosted",
+        "apps": {
+          "a": "clear",
+          "e": "no-such"
+        },
+        "layers": {
+          "quickshell:bar": "pomme"
+        }
+      },
+      "windowParity": [
+        "a",
+        "e",
+        "z"
+      ]
+    },
+    {
+      "name": "built-in preset clear fills every slot",
+      "old": {
+        "preset": "clear"
+      },
+      "expected": {
+        "default": "clear"
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "built-in preset solid fills every slot",
+      "old": {
+        "preset": "solid"
+      },
+      "expected": {
+        "default": "solid"
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "built-in preset high_contrast fills every slot",
+      "old": {
+        "preset": "high_contrast"
+      },
+      "expected": {
+        "default": "high_contrast"
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "built-in preset subtle fills every slot",
+      "old": {
+        "preset": "subtle"
+      },
+      "expected": {
+        "default": "subtle"
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "built-in preset glass fills every slot",
+      "old": {
+        "preset": "glass"
+      },
+      "expected": {
+        "default": "glass"
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "built-in preset pomme fills every slot",
+      "old": {
+        "preset": "pomme"
+      },
+      "expected": {
+        "default": "pomme"
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "an unknown preset leaves no slots",
+      "old": {
+        "preset": "no-such-preset"
+      },
+      "expected": {},
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "a tombstoned user preset is dropped and its name leaves no slots",
+      "old": {
+        "preset": "gone",
+        "presets": {
+          "gone": null
+        },
+        "apps": {
+          "foot": "gone"
+        }
+      },
+      "expected": {
+        "apps": {
+          "foot": "gone"
+        }
+      },
+      "windowParity": [
+        "foot",
+        "x"
+      ]
+    },
+    {
+      "name": "a user desktop preset becomes a look in every slot",
+      "old": {
+        "preset": "mine",
+        "presets": {
+          "mine": {
+            "label": "Mine",
+            "description": "Mine, frosted",
+            "inherits": "frosted"
+          }
+        }
+      },
+      "expected": {
+        "default": "mine",
+        "looks": {
+          "mine": {
+            "label": "Mine",
+            "description": "Mine, frosted",
+            "blur_strength": 2.24,
+            "blur_iterations": 2,
+            "refraction_strength": 2.0,
+            "refraction_flow": 0.7,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.0,
+            "lens_distortion": 0.4,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 1.2,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.5,
+            "bevel_size": 4.0,
+            "bevel_tint": 0.5,
+            "bevel_color": "#00000000",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.02,
+            "vibrancy_darkness": 0.0,
+            "self_sample": 0.0,
+            "noise_strength": 0.0,
+            "xray": 0,
+            "dark": {
+              "tint_color": "#4A5B6F3A",
+              "brightness": 0.76,
+              "contrast": 1.1,
+              "saturation": 0.6,
+              "vibrancy": 1.5,
+              "adaptive_dim": 0.2,
+              "adaptive_boost": 0.04
+            },
+            "light": {
+              "tint_color": "#DCEDFF7E",
+              "brightness": 1.1,
+              "contrast": 0.9,
+              "saturation": 0.9,
+              "vibrancy": 0.12,
+              "adaptive_dim": 0.05,
+              "adaptive_boost": 0.1
+            }
+          }
+        }
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "a user preset through another user preset and user materials",
+      "old": {
+        "preset": "outer",
+        "presets": {
+          "outer": {
+            "label": "Outer",
+            "inherits": "inner"
+          },
+          "inner": {
+            "inherits": "glass",
+            "roles": {
+              "window": "m1",
+              "menu": "m2"
+            }
+          }
+        },
+        "materials": {
+          "m1": {
+            "inherits": "m0",
+            "blur_strength": 2.5,
+            "dark": {
+              "contrast": 1.3
+            }
+          },
+          "m0": {
+            "inherits": "window-clear",
+            "light": {
+              "saturation": 1.2
+            }
+          },
+          "m2": {
+            "blur_strength": 0.1
+          }
+        }
+      },
+      "expected": {
+        "default": "outer",
+        "looks": {
+          "outer": {
+            "label": "Outer",
+            "blur_strength": 2.5,
+            "blur_iterations": 2,
+            "refraction_strength": 2.6,
+            "refraction_flow": 0.7,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.0,
+            "lens_distortion": 0.4,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 1.44,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.5,
+            "bevel_size": 4.0,
+            "bevel_tint": 0.5,
+            "bevel_color": "#00000000",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.02,
+            "vibrancy_darkness": 0.0,
+            "self_sample": 0.0,
+            "noise_strength": 0.0,
+            "xray": 0,
+            "dark": {
+              "tint_color": "#4A5B6F0F",
+              "brightness": 0.76,
+              "contrast": 1.3,
+              "saturation": 0.6,
+              "vibrancy": 1.5,
+              "adaptive_dim": 0.2,
+              "adaptive_boost": 0.04
+            },
+            "light": {
+              "tint_color": "#DCEDFF21",
+              "brightness": 1.1,
+              "contrast": 0.9,
+              "saturation": 1.2,
+              "vibrancy": 0.12,
+              "adaptive_dim": 0.05,
+              "adaptive_boost": 0.1
+            }
+          },
+          "inner": {
+            "blur_strength": 2.5,
+            "blur_iterations": 2,
+            "refraction_strength": 2.6,
+            "refraction_flow": 0.7,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.0,
+            "lens_distortion": 0.4,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 1.44,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.5,
+            "bevel_size": 4.0,
+            "bevel_tint": 0.5,
+            "bevel_color": "#00000000",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.02,
+            "vibrancy_darkness": 0.0,
+            "self_sample": 0.0,
+            "noise_strength": 0.0,
+            "xray": 0,
+            "dark": {
+              "tint_color": "#4A5B6F0F",
+              "brightness": 0.76,
+              "contrast": 1.3,
+              "saturation": 0.6,
+              "vibrancy": 1.5,
+              "adaptive_dim": 0.2,
+              "adaptive_boost": 0.04
+            },
+            "light": {
+              "tint_color": "#DCEDFF21",
+              "brightness": 1.1,
+              "contrast": 0.9,
+              "saturation": 1.2,
+              "vibrancy": 0.12,
+              "adaptive_dim": 0.05,
+              "adaptive_boost": 0.1
+            }
+          }
+        }
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "a user preset with the name of a built-in style keeps every value",
+      "old": {
+        "preset": "frosted",
+        "presets": {
+          "frosted": {
+            "roles": {
+              "window": "my"
+            }
+          }
+        },
+        "materials": {
+          "my": {
+            "inherits": "window",
+            "blur_strength": 5.0,
+            "tint_color": "#12345678"
+          }
+        }
+      },
+      "expected": {
+        "default": "frosted",
+        "looks": {
+          "frosted": {
+            "blur_strength": 5.0,
+            "blur_iterations": 2,
+            "refraction_strength": 2.0,
+            "refraction_flow": 0.7,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.0,
+            "lens_distortion": 0.4,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 1.2,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.5,
+            "bevel_size": 4.0,
+            "bevel_tint": 0.5,
+            "bevel_color": "#00000000",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.02,
+            "self_sample": 0.0,
+            "noise_strength": 0.0,
+            "xray": 0,
+            "dark": {
+              "tint_color": "#4A5B6F22",
+              "brightness": 0.76,
+              "contrast": 1.1,
+              "saturation": 0.6,
+              "vibrancy": 1.5,
+              "vibrancy_darkness": 0.0,
+              "adaptive_dim": 0.2,
+              "adaptive_boost": 0.04
+            },
+            "light": {
+              "tint_color": "#DCEDFF4A",
+              "brightness": 1.1,
+              "contrast": 0.9,
+              "saturation": 0.9,
+              "vibrancy": 0.12,
+              "vibrancy_darkness": 0.0,
+              "adaptive_dim": 0.05,
+              "adaptive_boost": 0.1
+            }
+          }
+        }
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "a user preset whose window role is not its own falls back to the default window",
+      "old": {
+        "apps": {
+          "foot": "panel-only"
+        },
+        "presets": {
+          "panel-only": {
+            "label": "Bar",
+            "roles": {
+              "panel": "ui-clear"
+            }
+          }
+        }
+      },
+      "expected": {
+        "apps": {
+          "foot": "panel-only"
+        },
+        "looks": {
+          "panel-only": {
+            "label": "Bar",
+            "blur_strength": 1.4,
+            "blur_iterations": 2,
+            "refraction_strength": 2.0,
+            "refraction_flow": 0.7,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.0,
+            "lens_distortion": 0.4,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 1.2,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.5,
+            "bevel_size": 4.0,
+            "bevel_tint": 0.5,
+            "bevel_color": "#00000000",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.02,
+            "vibrancy_darkness": 0.0,
+            "self_sample": 0.0,
+            "noise_strength": 0.0,
+            "xray": 0,
+            "dark": {
+              "tint_color": "#4A5B6F22",
+              "brightness": 0.76,
+              "contrast": 1.1,
+              "saturation": 0.6,
+              "vibrancy": 1.5,
+              "adaptive_dim": 0.2,
+              "adaptive_boost": 0.04
+            },
+            "light": {
+              "tint_color": "#DCEDFF4A",
+              "brightness": 1.1,
+              "contrast": 0.9,
+              "saturation": 0.9,
+              "vibrancy": 0.12,
+              "adaptive_dim": 0.05,
+              "adaptive_boost": 0.1
+            }
+          }
+        }
+      },
+      "windowParity": [
+        "foot",
+        "kitty"
+      ]
+    },
+    {
+      "name": "a bad material field degrades that field only",
+      "old": {
+        "preset": "bad",
+        "presets": {
+          "bad": {
+            "roles": {
+              "window": "bm"
+            }
+          }
+        },
+        "materials": {
+          "bm": {
+            "inherits": "window",
+            "blur_strength": "oops",
+            "contrast": 0.5,
+            "noise_strength": 0.2,
+            "xray": 1
+          }
+        }
+      },
+      "expected": {
+        "default": "bad",
+        "looks": {
+          "bad": {
+            "blur_strength": 1.4,
+            "blur_iterations": 2,
+            "refraction_strength": 2.0,
+            "refraction_flow": 0.7,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.0,
+            "lens_distortion": 0.4,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 1.2,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.5,
+            "bevel_size": 4.0,
+            "bevel_tint": 0.5,
+            "bevel_color": "#00000000",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.02,
+            "vibrancy_darkness": 0.0,
+            "self_sample": 0.0,
+            "noise_strength": 0.2,
+            "xray": 1,
+            "dark": {
+              "tint_color": "#4A5B6F22",
+              "brightness": 0.76,
+              "contrast": 1.1,
+              "saturation": 0.6,
+              "vibrancy": 1.5,
+              "adaptive_dim": 0.2,
+              "adaptive_boost": 0.04
+            },
+            "light": {
+              "tint_color": "#DCEDFF4A",
+              "brightness": 1.1,
+              "contrast": 0.9,
+              "saturation": 0.9,
+              "vibrancy": 0.12,
+              "adaptive_dim": 0.05,
+              "adaptive_boost": 0.1
+            }
+          }
+        }
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "a preset that does not parse is dropped",
+      "old": {
+        "preset": "broken",
+        "presets": {
+          "broken": {
+            "roles": {
+              "sidebar": "window"
+            }
+          },
+          "fine": {
+            "label": "Fine"
+          }
+        }
+      },
+      "expected": {
+        "looks": {
+          "fine": {
+            "label": "Fine",
+            "blur_strength": 1.4,
+            "blur_iterations": 2,
+            "refraction_strength": 2.0,
+            "refraction_flow": 0.7,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.0,
+            "lens_distortion": 0.4,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 1.2,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.5,
+            "bevel_size": 4.0,
+            "bevel_tint": 0.5,
+            "bevel_color": "#00000000",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.02,
+            "vibrancy_darkness": 0.0,
+            "self_sample": 0.0,
+            "noise_strength": 0.0,
+            "xray": 0,
+            "dark": {
+              "tint_color": "#4A5B6F22",
+              "brightness": 0.76,
+              "contrast": 1.1,
+              "saturation": 0.6,
+              "vibrancy": 1.5,
+              "adaptive_dim": 0.2,
+              "adaptive_boost": 0.04
+            },
+            "light": {
+              "tint_color": "#DCEDFF4A",
+              "brightness": 1.1,
+              "contrast": 0.9,
+              "saturation": 0.9,
+              "vibrancy": 0.12,
+              "adaptive_dim": 0.05,
+              "adaptive_boost": 0.1
+            }
+          }
+        }
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "layerDefaults and unknown keys are kept as is",
+      "old": {
+        "preset": null,
+        "layerDefaults": {
+          "mask_threshold": 0.01,
+          "mask_feather": null
+        },
+        "custom": {
+          "x": null,
+          "y": [
+            1,
+            2
+          ]
+        },
+        "materials": {
+          "window": null
+        }
+      },
+      "expected": {
+        "layerDefaults": {
+          "mask_threshold": 0.01,
+          "mask_feather": null
+        },
+        "custom": {
+          "x": null,
+          "y": [
+            1,
+            2
+          ]
+        }
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "a section already in the new shape is returned as is",
+      "old": {
+        "slots": {
+          "apps": "clear"
+        },
+        "preset": "frosted",
+        "apps": {
+          "a": "hyprnux"
+        }
+      },
+      "expected": {
+        "slots": {
+          "apps": "clear"
+        },
+        "preset": "frosted",
+        "apps": {
+          "a": "hyprnux"
+        }
+      }
+    },
+    {
+      "name": "a null new key does not make the new shape",
+      "old": {
+        "slots": null,
+        "preset": "pomme"
+      },
+      "expected": {
+        "default": "pomme"
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "a section that is not an object migrates to an empty one",
+      "old": null,
+      "expected": {}
+    },
+    {
+      "name": "a section already in the new shape through default is returned as is",
+      "old": {
+        "default": "clear",
+        "preset": "frosted",
+        "apps": {
+          "a": "hyprnux"
+        }
+      },
+      "expected": {
+        "default": "clear",
+        "preset": "frosted",
+        "apps": {
+          "a": "hyprnux"
+        }
+      }
+    },
+    {
+      "name": "a null default does not make the new shape",
+      "old": {
+        "default": null,
+        "preset": "pomme"
+      },
+      "expected": {
+        "default": "pomme"
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "a default that is not a string still makes the new shape",
+      "old": {
+        "default": 7,
+        "preset": "pomme"
+      },
+      "expected": {
+        "default": 7,
+        "preset": "pomme"
+      }
+    },
+    {
+      "name": "preset hyprnux with user presets keeps the looks and sets no default",
+      "old": {
+        "preset": "hyprnux",
+        "presets": {
+          "mine": {
+            "label": "Mine",
+            "inherits": "clear"
+          }
+        }
+      },
+      "expected": {
+        "looks": {
+          "mine": {
+            "label": "Mine",
+            "blur_strength": 0.84,
+            "blur_iterations": 2,
+            "refraction_strength": 2.6,
+            "refraction_flow": 0.7,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.0,
+            "lens_distortion": 0.4,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 1.44,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.5,
+            "bevel_size": 4.0,
+            "bevel_tint": 0.5,
+            "bevel_color": "#00000000",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.02,
+            "vibrancy_darkness": 0.0,
+            "self_sample": 0.0,
+            "noise_strength": 0.0,
+            "xray": 0,
+            "dark": {
+              "tint_color": "#4A5B6F0F",
+              "brightness": 0.76,
+              "contrast": 1.1,
+              "saturation": 0.6,
+              "vibrancy": 1.5,
+              "adaptive_dim": 0.2,
+              "adaptive_boost": 0.04
+            },
+            "light": {
+              "tint_color": "#DCEDFF21",
+              "brightness": 1.1,
+              "contrast": 0.9,
+              "saturation": 0.9,
+              "vibrancy": 0.12,
+              "adaptive_dim": 0.05,
+              "adaptive_boost": 0.1
+            }
+          }
+        }
+      },
+      "windowParity": [
+        "any"
+      ]
+    },
+    {
+      "name": "preset clear_menus with an app entry sets no default",
+      "old": {
+        "preset": "clear_menus",
+        "apps": {
+          "foot": "clear"
+        }
+      },
+      "expected": {
+        "apps": {
+          "foot": "clear"
+        }
+      },
+      "windowParity": [
+        "foot",
+        "kitty"
+      ]
+    },
+    {
+      "name": "a null preset sets no default",
+      "old": {
+        "preset": null,
+        "apps": {
+          "foot": "glass"
+        }
+      },
+      "expected": {
+        "apps": {
+          "foot": "glass"
+        }
+      },
+      "windowParity": [
+        "foot",
+        "kitty"
+      ]
+    },
+    {
+      "name": "a user preset with its own app entries becomes the default and a look",
+      "old": {
+        "preset": "mine",
+        "apps": {
+          "foot": "frosted",
+          "kitty": "mine"
+        },
+        "presets": {
+          "mine": {
+            "label": "Mine",
+            "inherits": "subtle"
+          }
+        }
+      },
+      "expected": {
+        "default": "mine",
+        "apps": {
+          "foot": "frosted",
+          "kitty": "mine"
+        },
+        "looks": {
+          "mine": {
+            "label": "Mine",
+            "blur_strength": 1.0,
+            "blur_iterations": 3,
+            "refraction_strength": 0.3,
+            "refraction_flow": 0.0,
+            "refraction_spread": 1.0,
+            "chromatic_aberration": 0.2,
+            "lens_distortion": 0.5,
+            "fresnel_strength": 0.3,
+            "fresnel_tint": 0.0,
+            "fresnel_color": "#FFFFFF00",
+            "specular_strength": 0.4,
+            "specular_angle": 0.0,
+            "bevel_strength": 0.0,
+            "bevel_size": 6.0,
+            "bevel_tint": 0.0,
+            "bevel_color": "#FFFFFF00",
+            "bevel_angle": 315.0,
+            "bevel_shadow": 0.0,
+            "glass_opacity": 1.0,
+            "edge_thickness": 0.06,
+            "tint_color": "#8899AA22",
+            "vibrancy_darkness": 0.0,
+            "self_sample": 0.0,
+            "noise_strength": 0.0,
+            "xray": 0,
+            "dark": {
+              "brightness": 0.82,
+              "contrast": 0.9,
+              "saturation": 0.8,
+              "vibrancy": 0.15,
+              "adaptive_dim": 0.4,
+              "adaptive_boost": 0.0
+            },
+            "light": {
+              "brightness": 1.12,
+              "contrast": 0.92,
+              "saturation": 0.85,
+              "vibrancy": 0.12,
+              "adaptive_dim": 0.0,
+              "adaptive_boost": 0.4
+            }
+          }
+        }
+      },
+      "windowParity": [
+        "foot",
+        "kitty",
+        "z"
+      ]
+    }
+  ]
+}

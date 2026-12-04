@@ -1,0 +1,11 @@
+/* Entry point of the gtk-4.0 part of the theme, for GTK4 apps that do not use
+ * libadwaita (`gtk-theme-name` is honored for those). Same file for gtk-dark.css:
+ * libadwaita.css switches on `prefers-color-scheme` itself.
+ *
+ * Order matters: the libadwaita stylesheet as adw-gtk3 ships it, its tweaks, our
+ * built-in --hx-* defaults, then our layer. The user's gtk-4.0/hyprnux.css
+ * (written by the generator) overrides the defaults from a higher-priority provider. */
+@import url('libadwaita.css');
+@import url('libadwaita-tweaks.css');
+@import url('hyprnux-defaults.css');
+@import url('hyprnux-layer.css');

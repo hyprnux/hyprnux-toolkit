@@ -1,0 +1,101 @@
+# inputs sha256: fixture=e3f5ba5429b510f577e77842835ac80bd799b4dcf707432ab9a23f25fef205b7 fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of nav_item_rail, dark theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== nav_item_rail(House, "Home", active false)
+room 72x200
+layout
+  0,0 56x51
+    0,0 56x51
+      12.73,8 30.54x35
+        18,8 20x20
+        12.73,32 30.54x11
+operations
+  text "\u{e2c2}" 18,8 20x20
+  text "Home" 12.73,32 30.54x11
+  tab stop 0,0 56x51
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e2c2}"] at 18,8 ink #d1d1deff font "Phosphor" Normal size 20 min 20x20
+    text ["Home"] at 12.73,32 ink #d1d1deff font "DM Sans" Medium size 11 min 30.54x11
+== nav_item_rail(House, "Home", active true)
+room 72x200
+layout
+  0,0 56x51
+    0,0 56x51
+      12.73,8 30.54x35
+        18,8 20x20
+        12.73,32 30.54x11
+operations
+  text "\u{e2c2}" 18,8 20x20
+  text "Home" 12.73,32 30.54x11
+  tab stop 0,0 56x51
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 0,0 56x51 fill #1f57c72e radius 12,12,12,12
+    text ["\u{e2c2}"] at 18,8 ink #f5f5faff font "Phosphor" Normal size 20 min 20x20
+    text ["Home"] at 12.73,32 ink #f5f5faff font "DM Sans" Medium size 11 min 30.54x11
+== nav_item_rail(Database, "Repositories", active false)
+room 72x200
+layout
+  0,0 56x51
+    0,0 56x51
+      0,8 56x35
+        18,8 20x20
+        0,32 56x11
+operations
+  text "\u{e1de}" 18,8 20x20
+  text "Repositories" 0,32 56x11
+  tab stop 0,0 56x51
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e1de}"] at 18,8 ink #d1d1deff font "Phosphor" Normal size 20 min 20x20
+    text ["Repositories"] at -4.48,32 ink #d1d1deff font "DM Sans" Medium size 11 min 64.97x11
+== nav_item_rail(Database, "Repositories", active true)
+room 72x200
+layout
+  0,0 56x51
+    0,0 56x51
+      0,8 56x35
+        18,8 20x20
+        0,32 56x11
+operations
+  text "\u{e1de}" 18,8 20x20
+  text "Repositories" 0,32 56x11
+  tab stop 0,0 56x51
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 0,0 56x51 fill #1f57c72e radius 12,12,12,12
+    text ["\u{e1de}"] at 18,8 ink #f5f5faff font "Phosphor" Normal size 20 min 20x20
+    text ["Repositories"] at -4.48,32 ink #f5f5faff font "DM Sans" Medium size 11 min 64.97x11
+== nav_item_rail(LockKey, "Trousseau de connexion", active false)
+room 72x200
+layout
+  0,0 56x73
+    0,0 56x73
+      1.1,8 53.8x57
+        18,8 20x20
+        1.1,32 53.8x33
+operations
+  text "\u{e2fe}" 18,8 20x20
+  text "Trousseau de connexion" 1.1,32 53.8x33
+  tab stop 0,0 56x73
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e2fe}"] at 18,8 ink #d1d1deff font "Phosphor" Normal size 20 min 20x20
+    text ["Trousseau", "de", "connexion"] at 1.1,32 ink #d1d1deff font "DM Sans" Medium size 11 min 53.8x33
+== nav_item_rail(LockKey, "Trousseau de connexion", active true)
+room 72x200
+layout
+  0,0 56x73
+    0,0 56x73
+      1.1,8 53.8x57
+        18,8 20x20
+        1.1,32 53.8x33
+operations
+  text "\u{e2fe}" 18,8 20x20
+  text "Trousseau de connexion" 1.1,32 53.8x33
+  tab stop 0,0 56x73
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 0,0 56x73 fill #1f57c72e radius 12,12,12,12
+    text ["\u{e2fe}"] at 18,8 ink #f5f5faff font "Phosphor" Normal size 20 min 20x20
+    text ["Trousseau", "de", "connexion"] at 1.1,32 ink #f5f5faff font "DM Sans" Medium size 11 min 53.8x33

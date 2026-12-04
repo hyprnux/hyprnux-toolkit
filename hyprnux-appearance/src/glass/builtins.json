@@ -1,0 +1,703 @@
+{
+  "materials": {
+    "window": {
+      "blur_strength": 1.4,
+      "blur_iterations": 2,
+      "refraction_strength": 2.0,
+      "refraction_flow": 0.7,
+      "refraction_spread": 1.0,
+      "chromatic_aberration": 0.0,
+      "fresnel_strength": 0.3,
+      "fresnel_tint": 0.0,
+      "fresnel_color": "#FFFFFF00",
+      "specular_strength": 1.2,
+      "specular_angle": 0.0,
+      "bevel_strength": 0.5,
+      "bevel_size": 4.0,
+      "bevel_tint": 0.5,
+      "bevel_color": "#00000000",
+      "bevel_angle": 315.0,
+      "bevel_shadow": 0.0,
+      "glass_opacity": 1.0,
+      "edge_thickness": 0.02,
+      "tint_color": "#FFFFFF6A",
+      "lens_distortion": 0.4,
+      "self_sample": 0.0,
+      "noise_strength": 0.0,
+      "xray": 0,
+      "dark": {
+        "brightness": 0.76,
+        "contrast": 1.1,
+        "saturation": 0.6,
+        "vibrancy": 1.5,
+        "vibrancy_darkness": 0.0,
+        "adaptive_dim": 0.2,
+        "adaptive_boost": 0.04,
+        "tint_color": "#4A5B6F22"
+      },
+      "light": {
+        "brightness": 1.1,
+        "contrast": 0.9,
+        "saturation": 0.9,
+        "vibrancy": 0.12,
+        "vibrancy_darkness": 0.0,
+        "adaptive_dim": 0.05,
+        "adaptive_boost": 0.1,
+        "tint_color": "#DCEDFF4A"
+      }
+    },
+    "ui": {
+      "blur_iterations": 2,
+      "blur_strength": 1.0,
+      "lens_distortion": 0.5,
+      "refraction_strength": 0.1,
+      "chromatic_aberration": 0.1,
+      "fresnel_strength": 0.2,
+      "specular_strength": 0.2,
+      "glass_opacity": 1.0,
+      "edge_thickness": 0.06,
+      "brightness": 1.0,
+      "contrast": 1.0,
+      "saturation": 0.9,
+      "vibrancy": 0.5,
+      "vibrancy_darkness": 0.5,
+      "adaptive_boost": 0.2,
+      "adaptive_dim": 0.2,
+      "tint_color": "#6D9EEF12"
+    },
+    "ui-notification": {
+      "blur_strength": 2.0,
+      "inherits": "ui"
+    },
+    "item-clear": {
+      "blur_strength": 0.375,
+      "blur_iterations": 1,
+      "refraction_strength": 2.0,
+      "refraction_flow": 0.3,
+      "refraction_spread": 0.0,
+      "chromatic_aberration": 0.15,
+      "lens_distortion": 0.5,
+      "fresnel_strength": 1.1,
+      "fresnel_tint": 0.0,
+      "fresnel_color": "#FFFFFF00",
+      "specular_strength": 1.8,
+      "specular_angle": 315.0,
+      "bevel_strength": 0.35,
+      "bevel_size": 3.0,
+      "bevel_tint": 0.0,
+      "bevel_color": "#FFFFFF00",
+      "bevel_angle": 315.0,
+      "bevel_shadow": 0.15,
+      "glass_opacity": 1.0,
+      "edge_thickness": 0.1,
+      "contrast": 1.0,
+      "saturation": 1.0,
+      "vibrancy": 0.15,
+      "vibrancy_darkness": 0.0,
+      "adaptive_boost": 0.05,
+      "dark": {
+        "brightness": 1.05,
+        "adaptive_dim": 0.12,
+        "tint_color": "#FFFFFF0D"
+      },
+      "light": {
+        "brightness": 1.02,
+        "adaptive_dim": 0.04,
+        "tint_color": "#FFFFFF14"
+      }
+    },
+    "menu": {
+      "edge_thickness": 0.08,
+      "blur_strength": 1.5,
+      "blur_iterations": 3,
+      "refraction_strength": 0.2,
+      "refraction_flow": 0.0,
+      "refraction_spread": 0.3,
+      "chromatic_aberration": 0.0,
+      "lens_distortion": 0.1,
+      "fresnel_strength": 0.15,
+      "fresnel_tint": 0.0,
+      "fresnel_color": "#FFFFFF00",
+      "specular_strength": 0.3,
+      "specular_angle": 315.0,
+      "bevel_strength": 0.2,
+      "bevel_size": 2.0,
+      "bevel_tint": 0.0,
+      "bevel_color": "#FFFFFF00",
+      "bevel_angle": 315.0,
+      "bevel_shadow": 0.1,
+      "glass_opacity": 1.0,
+      "brightness": 1.0,
+      "contrast": 1.0,
+      "saturation": 1.0,
+      "vibrancy": 0.0,
+      "vibrancy_darkness": 0.0,
+      "adaptive_boost": 0.05,
+      "dark": {
+        "tint_color": "#141424F0",
+        "adaptive_dim": 0.1
+      },
+      "light": {
+        "tint_color": "#EBF0FAF2",
+        "adaptive_dim": 0.04
+      }
+    },
+    "menu-thick": {
+      "inherits": "menu",
+      "dark": {
+        "tint_color": "#141424F7"
+      },
+      "light": {
+        "tint_color": "#EBF0FAF7"
+      }
+    },
+    "dialog": {
+      "blur_strength": 0.5,
+      "blur_iterations": 1,
+      "refraction_strength": 3.5,
+      "refraction_flow": 0.3,
+      "refraction_spread": 0.55,
+      "chromatic_aberration": 0.15,
+      "lens_distortion": 0.5,
+      "fresnel_strength": 1.1,
+      "fresnel_tint": 0.0,
+      "fresnel_color": "#FFFFFF00",
+      "specular_strength": 1.8,
+      "specular_angle": 315.0,
+      "bevel_strength": 0.35,
+      "bevel_size": 3.0,
+      "bevel_tint": 0.0,
+      "bevel_color": "#FFFFFF00",
+      "bevel_angle": 315.0,
+      "bevel_shadow": 0.15,
+      "glass_opacity": 1.0,
+      "edge_thickness": 0.1,
+      "contrast": 1.0,
+      "saturation": 1.0,
+      "vibrancy": 0.15,
+      "vibrancy_darkness": 0.0,
+      "adaptive_boost": 0.05,
+      "dark": {
+        "brightness": 1.05,
+        "adaptive_dim": 0.12,
+        "tint_color": "#FFFFFF0D"
+      },
+      "light": {
+        "brightness": 1.02,
+        "adaptive_dim": 0.04,
+        "tint_color": "#FFFFFF14"
+      }
+    },
+    "scrim": {
+      "blur_strength": 0.5,
+      "blur_iterations": 1,
+      "refraction_strength": 3.5,
+      "refraction_flow": 0.3,
+      "refraction_spread": 0.55,
+      "chromatic_aberration": 0.15,
+      "lens_distortion": 0.5,
+      "fresnel_strength": 1.1,
+      "fresnel_tint": 0.0,
+      "fresnel_color": "#FFFFFF00",
+      "specular_strength": 1.8,
+      "specular_angle": 315.0,
+      "bevel_strength": 0.35,
+      "bevel_size": 3.0,
+      "bevel_tint": 0.0,
+      "bevel_color": "#FFFFFF00",
+      "bevel_angle": 315.0,
+      "bevel_shadow": 0.15,
+      "glass_opacity": 1.0,
+      "edge_thickness": 0.1,
+      "contrast": 1.0,
+      "saturation": 1.0,
+      "vibrancy": 0.15,
+      "vibrancy_darkness": 0.0,
+      "adaptive_boost": 0.05,
+      "dark": {
+        "brightness": 1.05,
+        "adaptive_dim": 0.12,
+        "tint_color": "#FFFFFF0D"
+      },
+      "light": {
+        "brightness": 1.02,
+        "adaptive_dim": 0.04,
+        "tint_color": "#FFFFFF14"
+      }
+    },
+    "window-frosted": {
+      "blur_strength": 2.24,
+      "refraction_strength": 2.0,
+      "bevel_strength": 0.5,
+      "specular_strength": 1.2,
+      "tint_color": "#FFFFFFB4",
+      "inherits": "window",
+      "dark": {
+        "tint_color": "#4A5B6F3A"
+      },
+      "light": {
+        "tint_color": "#DCEDFF7E"
+      }
+    },
+    "window-clear": {
+      "blur_strength": 0.84,
+      "refraction_strength": 2.6,
+      "bevel_strength": 0.5,
+      "specular_strength": 1.44,
+      "tint_color": "#FFFFFF30",
+      "inherits": "window",
+      "dark": {
+        "tint_color": "#4A5B6F0F"
+      },
+      "light": {
+        "tint_color": "#DCEDFF21"
+      }
+    },
+    "window-solid": {
+      "blur_strength": 1.82,
+      "refraction_strength": 1.0,
+      "bevel_strength": 0.25,
+      "specular_strength": 0.6,
+      "tint_color": "#FFFFFFED",
+      "inherits": "window",
+      "dark": {
+        "tint_color": "#4A5B6FED"
+      },
+      "light": {
+        "tint_color": "#DCEDFFED"
+      }
+    },
+    "ui-frosted": {
+      "blur_strength": 1.6,
+      "refraction_strength": 0.1,
+      "specular_strength": 0.2,
+      "tint_color": "#6D9EEF1F",
+      "inherits": "ui"
+    },
+    "ui-clear": {
+      "blur_strength": 0.6,
+      "refraction_strength": 0.13,
+      "specular_strength": 0.24,
+      "tint_color": "#6D9EEF08",
+      "inherits": "ui"
+    },
+    "ui-solid": {
+      "blur_strength": 1.3,
+      "refraction_strength": 0.05,
+      "specular_strength": 0.1,
+      "tint_color": "#6D9EEFED",
+      "inherits": "ui"
+    },
+    "ui-notification-frosted": {
+      "blur_strength": 3.2,
+      "inherits": "ui-notification"
+    },
+    "ui-notification-clear": {
+      "blur_strength": 1.2,
+      "inherits": "ui-notification"
+    },
+    "ui-notification-solid": {
+      "blur_strength": 2.6,
+      "inherits": "ui-notification"
+    },
+    "item-clear-frosted": {
+      "blur_strength": 0.6,
+      "refraction_strength": 3.5,
+      "bevel_strength": 0.35,
+      "specular_strength": 1.8,
+      "inherits": "item-clear",
+      "dark": {
+        "tint_color": "#FFFFFF16"
+      },
+      "light": {
+        "tint_color": "#FFFFFF22"
+      }
+    },
+    "item-clear-clear": {
+      "blur_strength": 0.225,
+      "refraction_strength": 2.6,
+      "bevel_strength": 0.35,
+      "specular_strength": 2.16,
+      "inherits": "item-clear",
+      "dark": {
+        "tint_color": "#FFFFFF06"
+      },
+      "light": {
+        "tint_color": "#FFFFFF09"
+      }
+    },
+    "item-clear-solid": {
+      "blur_strength": 0.4875,
+      "refraction_strength": 1.0,
+      "bevel_strength": 0.175,
+      "specular_strength": 0.9,
+      "inherits": "item-clear",
+      "dark": {
+        "tint_color": "#FFFFFFED"
+      },
+      "light": {
+        "tint_color": "#FFFFFFED"
+      }
+    },
+    "menu-frosted": {
+      "blur_strength": 2.4,
+      "refraction_strength": 0.2,
+      "bevel_strength": 0.2,
+      "specular_strength": 0.3,
+      "inherits": "menu",
+      "dark": {
+        "tint_color": "#141424FA"
+      },
+      "light": {
+        "tint_color": "#EBF0FAFA"
+      }
+    },
+    "menu-clear": {
+      "blur_strength": 0.9,
+      "refraction_strength": 0.26,
+      "bevel_strength": 0.2,
+      "specular_strength": 0.36,
+      "inherits": "menu",
+      "dark": {
+        "tint_color": "#1414246C"
+      },
+      "light": {
+        "tint_color": "#EBF0FA6D"
+      }
+    },
+    "menu-solid": {
+      "blur_strength": 1.95,
+      "refraction_strength": 0.1,
+      "bevel_strength": 0.1,
+      "specular_strength": 0.15,
+      "inherits": "menu",
+      "dark": {
+        "tint_color": "#141424F0"
+      },
+      "light": {
+        "tint_color": "#EBF0FAF2"
+      }
+    },
+    "scrim-frosted": {
+      "blur_strength": 0.6,
+      "refraction_strength": 3.5,
+      "bevel_strength": 0.35,
+      "specular_strength": 1.8,
+      "inherits": "scrim",
+      "dark": {
+        "tint_color": "#FFFFFF16"
+      },
+      "light": {
+        "tint_color": "#FFFFFF22"
+      }
+    },
+    "scrim-clear": {
+      "blur_strength": 0.225,
+      "refraction_strength": 4.55,
+      "bevel_strength": 0.35,
+      "specular_strength": 2.16,
+      "inherits": "scrim",
+      "dark": {
+        "tint_color": "#FFFFFF06"
+      },
+      "light": {
+        "tint_color": "#FFFFFF09"
+      }
+    },
+    "scrim-solid": {
+      "edge_thickness": 0.0,
+      "blur_strength": 2.145,
+      "blur_iterations": 3,
+      "refraction_strength": 0.0,
+      "refraction_flow": 0.0,
+      "refraction_spread": 0.0,
+      "chromatic_aberration": 0.0,
+      "lens_distortion": 0.0,
+      "fresnel_strength": 0.0,
+      "fresnel_tint": 0.0,
+      "fresnel_color": "#FFFFFF00",
+      "specular_strength": 0.0,
+      "specular_angle": 0.0,
+      "bevel_strength": 0.0,
+      "bevel_size": 0.0,
+      "bevel_tint": 0.0,
+      "bevel_color": "#FFFFFF00",
+      "bevel_angle": 0.0,
+      "bevel_shadow": 0.0,
+      "glass_opacity": 1.0,
+      "brightness": 1.0,
+      "contrast": 1.0,
+      "saturation": 1.0,
+      "vibrancy": 0.0,
+      "vibrancy_darkness": 0.0,
+      "adaptive_dim": 0.0,
+      "adaptive_boost": 0.0,
+      "dark": {
+        "tint_color": "#000000ED"
+      },
+      "light": {
+        "tint_color": "#000000ED"
+      }
+    },
+    "dialog-frosted": {
+      "blur_strength": 0.6,
+      "refraction_strength": 3.5,
+      "bevel_strength": 0.35,
+      "specular_strength": 1.8,
+      "inherits": "dialog",
+      "dark": {
+        "tint_color": "#FFFFFF16"
+      },
+      "light": {
+        "tint_color": "#FFFFFF22"
+      }
+    },
+    "dialog-clear": {
+      "blur_strength": 0.225,
+      "refraction_strength": 4.55,
+      "bevel_strength": 0.35,
+      "specular_strength": 2.16,
+      "inherits": "dialog",
+      "dark": {
+        "tint_color": "#FFFFFF06"
+      },
+      "light": {
+        "tint_color": "#FFFFFF09"
+      }
+    },
+    "dialog-solid": {
+      "edge_thickness": 0.08,
+      "blur_strength": 1.95,
+      "blur_iterations": 3,
+      "refraction_strength": 0.1,
+      "refraction_flow": 0.0,
+      "refraction_spread": 0.35,
+      "chromatic_aberration": 0.0,
+      "lens_distortion": 0.15,
+      "fresnel_strength": 0.25,
+      "fresnel_tint": 0.0,
+      "fresnel_color": "#FFFFFF00",
+      "specular_strength": 0.25,
+      "specular_angle": 315.0,
+      "bevel_strength": 0.15,
+      "bevel_size": 3.0,
+      "bevel_tint": 0.0,
+      "bevel_color": "#FFFFFF00",
+      "bevel_angle": 315.0,
+      "bevel_shadow": 0.15,
+      "glass_opacity": 1.0,
+      "brightness": 1.0,
+      "contrast": 1.0,
+      "saturation": 1.0,
+      "vibrancy": 0.0,
+      "vibrancy_darkness": 0.0,
+      "adaptive_boost": 0.05,
+      "dark": {
+        "tint_color": "#141424F0",
+        "adaptive_dim": 0.1
+      },
+      "light": {
+        "tint_color": "#EBF0FAF2",
+        "adaptive_dim": 0.04
+      }
+    },
+    "hyprglass-high_contrast": {
+      "blur_strength": 1.2,
+      "blur_iterations": 2,
+      "lens_distortion": 0.5,
+      "refraction_strength": 1.2,
+      "chromatic_aberration": 0.25,
+      "fresnel_strength": 0.3,
+      "specular_strength": 0.8,
+      "glass_opacity": 1.0,
+      "edge_thickness": 0.06,
+      "dark": {
+        "brightness": 0.82,
+        "contrast": 1.14,
+        "saturation": 0.92,
+        "vibrancy": 0.5,
+        "vibrancy_darkness": 0.2,
+        "adaptive_dim": 0.25,
+        "tint_color": "#02142AA9"
+      },
+      "light": {
+        "brightness": 1.0,
+        "contrast": 0.92,
+        "saturation": 0.8,
+        "vibrancy": 0.12,
+        "vibrancy_darkness": 5.0,
+        "adaptive_boost": 0.15,
+        "tint_color": "#C2CDDB33"
+      }
+    },
+    "hyprglass-subtle": {
+      "blur_strength": 1.0,
+      "refraction_strength": 0.3,
+      "chromatic_aberration": 0.2,
+      "fresnel_strength": 0.3,
+      "specular_strength": 0.4
+    },
+    "hyprglass-glass": {
+      "blur_strength": 1.0,
+      "blur_iterations": 2,
+      "lens_distortion": 0.3,
+      "refraction_strength": 8.0,
+      "chromatic_aberration": 0.5,
+      "fresnel_strength": 0.4,
+      "specular_strength": 0.8,
+      "glass_opacity": 1.0,
+      "edge_thickness": 0.06,
+      "tint_color": "#FFFFFF00",
+      "dark": {
+        "adaptive_dim": 0.3
+      },
+      "light": {
+        "adaptive_boost": 0.3
+      }
+    },
+    "hyprglass-pomme": {
+      "blur_strength": 1.0,
+      "blur_iterations": 2,
+      "refraction_strength": 2.0,
+      "refraction_flow": 1.0,
+      "refraction_spread": 1.0,
+      "chromatic_aberration": 0.0,
+      "fresnel_strength": 0.1,
+      "fresnel_tint": 0.0,
+      "fresnel_color": "#FFFFFF00",
+      "specular_strength": 0.4,
+      "specular_angle": 0.0,
+      "bevel_strength": 0.5,
+      "bevel_size": 4.0,
+      "bevel_tint": 0.5,
+      "bevel_angle": 315.0,
+      "bevel_shadow": 0.0,
+      "glass_opacity": 1.0,
+      "edge_thickness": 0.024,
+      "lens_distortion": 0.0,
+      "dark": {
+        "brightness": 1.1,
+        "contrast": 0.9,
+        "saturation": 1.0,
+        "vibrancy": 0.0,
+        "vibrancy_darkness": 0.0,
+        "adaptive_dim": 0.0,
+        "adaptive_boost": 0.0,
+        "tint_color": "#1A1A1A4A"
+      },
+      "light": {
+        "blur_strength": 1.4,
+        "brightness": 1.05,
+        "contrast": 1.0,
+        "saturation": 1.0,
+        "vibrancy": 0.0,
+        "vibrancy_darkness": 0.0,
+        "adaptive_dim": 0.0,
+        "adaptive_boost": 0.0,
+        "tint_color": "#FFFFFF8C"
+      }
+    }
+  },
+  "presets": {
+    "hyprnux": {
+      "label": "Hyprnux",
+      "description": "The shipped default \u2014 reproduces today's look exactly.",
+      "roles": {
+        "window": "window",
+        "panel": "ui",
+        "notification": "ui-notification",
+        "item": "item-clear",
+        "menu": "menu",
+        "scrim": "scrim",
+        "dialog": "dialog"
+      }
+    },
+    "frosted": {
+      "label": "Frosted",
+      "description": "Stronger blur and tint everywhere \u2014 legibility first.",
+      "roles": {
+        "window": "window-frosted",
+        "panel": "ui-frosted",
+        "notification": "ui-notification-frosted",
+        "item": "item-clear-frosted",
+        "menu": "menu-frosted",
+        "scrim": "scrim-frosted",
+        "dialog": "dialog-frosted"
+      }
+    },
+    "clear": {
+      "label": "Clear",
+      "description": "Thin tint, strong refraction \u2014 the \"liquid\" showcase look.",
+      "roles": {
+        "window": "window-clear",
+        "panel": "ui-clear",
+        "notification": "ui-notification-clear",
+        "item": "item-clear-clear",
+        "menu": "menu-clear",
+        "scrim": "scrim-clear",
+        "dialog": "dialog-clear"
+      }
+    },
+    "solid": {
+      "label": "Solid",
+      "description": "Near-opaque materials for calm surfaces with a hint of glass.",
+      "roles": {
+        "window": "window-solid",
+        "panel": "ui-solid",
+        "notification": "ui-notification-solid",
+        "item": "item-clear-solid",
+        "menu": "menu-solid",
+        "scrim": "scrim-solid",
+        "dialog": "dialog-solid"
+      }
+    },
+    "high_contrast": {
+      "label": "High contrast",
+      "description": "Strong tint and contrast, less blur.",
+      "inherits": "hyprnux",
+      "roles": {
+        "window": "hyprglass-high_contrast",
+        "panel": "hyprglass-high_contrast",
+        "notification": "hyprglass-high_contrast"
+      }
+    },
+    "subtle": {
+      "label": "Subtle",
+      "description": "Light blur, barely any refraction.",
+      "inherits": "hyprnux",
+      "roles": {
+        "window": "hyprglass-subtle",
+        "panel": "hyprglass-subtle",
+        "notification": "hyprglass-subtle"
+      }
+    },
+    "glass": {
+      "label": "Glass",
+      "description": "Heavy refraction with colored edges.",
+      "inherits": "hyprnux",
+      "roles": {
+        "window": "hyprglass-glass",
+        "panel": "hyprglass-glass",
+        "notification": "hyprglass-glass"
+      }
+    },
+    "pomme": {
+      "label": "Pomme",
+      "description": "Apple-like liquid glass.",
+      "inherits": "hyprnux",
+      "roles": {
+        "window": "hyprglass-pomme",
+        "panel": "hyprglass-pomme",
+        "notification": "hyprglass-pomme"
+      }
+    },
+    "clear_menus": {
+      "label": "Clear menus",
+      "description": "Hyprnux with see-through menus.",
+      "inherits": "hyprnux",
+      "roles": {
+        "menu": "menu-clear"
+      }
+    }
+  }
+}

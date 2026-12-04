@@ -1,0 +1,99 @@
+hyprnux-accept/1
+page netbox 3
+file manifest action-root-script.json 1775
+{
+  "$schema": "https://docs.hyprnux.org/standard/schema/manifest-v1.schema.json",
+  "schemaVersion": 1,
+  "requires": ["actions@1", "exports@1", "root@1", "scripts@1"],
+  "app": "com.example.netbox",
+  "id": "netbox",
+  "domain": "system",
+  "name": "$netbox.page.name",
+  "icon": "network",
+  "category": "System",
+  "order": 400,
+  "configFile": "~/.config/hyprnux/netbox/settings.json",
+  "actions": {
+    "hostName.apply": {
+      "label": "$netbox.hostName.apply.label",
+      "description": "$netbox.hostName.apply.description",
+      "as": "root",
+      "inputs": {
+        "label": {
+          "type": "text",
+          "pattern": "[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
+          "maxLength": 63,
+          "from": { "key": "hostName" }
+        }
+      },
+      "run": {
+        "kind": "script",
+        "path": "settings-actions/set-hostname",
+        "sha256": "a675b1ef5382b0046eedb35ebfefbca391bbed2414604aff33956b70d6bfa75d",
+        "interpreter": "/usr/bin/sh",
+        "argv": ["{label}"],
+        "timeout": 30,
+        "writes": ["/etc/netbox/hostname.conf"]
+      },
+      "confirm": {
+        "title": "$netbox.hostName.apply.confirm.title",
+        "body": "$netbox.hostName.apply.confirm.body",
+        "confirmLabel": "$netbox.hostName.apply.confirm.confirmLabel"
+      },
+      "results": {
+        "0": "$netbox.hostName.apply.done",
+        "15": "$netbox.hostName.apply.badLabel"
+      }
+    }
+  },
+  "exports": { "hostName.apply": 1 },
+  "sections": [
+    {
+      "title": "$netbox.page.sections.name",
+      "controls": [
+        { "type": "text", "key": "hostName", "label": "$netbox.hostName.label", "maxLength": 63 },
+        { "type": "action", "id": "@hostName.apply", "label": "$netbox.hostName.apply.label" }
+      ]
+    }
+  ]
+}
+file catalog locales/en.json 672
+{
+  "netbox": {
+    "page": {
+      "name": "Netbox",
+      "sections": {
+        "name": "Name on the network"
+      }
+    },
+    "hostName": {
+      "label": "Host name",
+      "apply": {
+        "label": "Apply the host name",
+        "description": "Writes the name netbox announces on the network for every account.",
+        "confirm": {
+          "title": "Change the host name?",
+          "body": "Every account of this computer is announced under the new name.",
+          "confirmLabel": "Change"
+        },
+        "done": "The host name is changed.",
+        "badLabel": "A host name has letters, digits and hyphens, up to 63 characters."
+      }
+    }
+  }
+}
+file bound settings-actions/set-hostname 318
+#!/usr/bin/sh
+# Sets the host name netbox announces on the network.
+# Argument 1: the label, checked again here; exit 15 when it is not one.
+set -eu
+label=$1
+case $label in
+  '' | -* | *- | *[!A-Za-z0-9-]*) exit 15 ;;
+esac
+[ "${#label}" -le 63 ] || exit 15
+umask 022
+printf '%s\n' "$label" > /etc/netbox/hostname.conf
+page plain 1
+file manifest plain.json 124
+{"schemaVersion":1,"app":"com.example.netbox","id":"plain","configFile":"~/.config/hyprnux/netbox/plain.json","sections":[]}end

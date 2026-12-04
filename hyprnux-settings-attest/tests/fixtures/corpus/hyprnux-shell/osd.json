@@ -1,0 +1,54 @@
+{
+  "id": "osd",
+  "name": "$shell.osd.name",
+  "icon": "speaker-high",
+  "category": "Desktop",
+  "order": 33,
+  "group": "$shell.groups.panels",
+  "groupIcon": "stack",
+  "configPath": null,
+  "sections": [
+    {
+      "title": "$shell.osd.sections.indicator",
+      "controls": [
+        {
+          "type": "toggle",
+          "key": "osd.enabled",
+          "label": "$shell.osd.enabled.label",
+          "info": "$shell.osd.enabled.info"
+        }
+      ]
+    },
+    {
+      "title": "$shell.osd.sections.display",
+      "enabledWhen": { "key": "osd.enabled", "eq": true },
+      "disabledReason": "$shell.osd.enabled.disabledReason",
+      "controls": [
+        {
+          "type": "segmented",
+          "key": "osd.position",
+          "label": "$shell.osd.position.label",
+          "options": [
+            { "label": "$shell.osd.position.options.bar", "value": "bar" },
+            { "label": "$shell.osd.position.options.bottom", "value": "bottom" }
+          ]
+        },
+        {
+          "type": "toggle",
+          "key": "osd.showPercentage",
+          "label": "$shell.osd.showPercentage.label"
+        },
+        {
+          "type": "slider",
+          "key": "osd.duration",
+          "advanced": true,
+          "label": "$shell.osd.duration.label",
+          "min": 1,
+          "max": 5,
+          "step": 0.5,
+          "suffix": "$shell.osd.duration.suffix"
+        }
+      ]
+    }
+  ]
+}

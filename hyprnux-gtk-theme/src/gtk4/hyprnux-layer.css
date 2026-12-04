@@ -1,0 +1,1331 @@
+/* Hyprnux layer for GTK4 and libadwaita.
+ *
+ * Plain CSS over `var(--hx-*)` (names in docs/third-party-theming.md, values from the
+ * generated gtk-4.0/hyprnux.css or the theme's hyprnux-defaults.css). Loaded by the
+ * theme's gtk.css, and by the user's gtk.css for libadwaita apps, which ignore the theme.
+ * Needs GTK >= 4.16 (var(), color-mix(), relative colors) and libadwaita 1.9.
+ *
+ * Bounded on purpose: only the families below, generic selectors only, no per-app rules.
+ * A family that breaks on a libadwaita release is fixed or removed here so the app
+ * inherits Adwaita again, never patched per app.
+ *
+ * One section per family, each delimited by a `--- Family N` banner: removing a broken
+ * family means deleting its section and nothing else.
+ *
+ * Cascade notes.
+ * - libadwaita apps load this file at USER priority, above libadwaita's own stylesheet
+ *   whatever the selector specificity. So a rule here that names a widget class replaces
+ *   libadwaita's for every property it sets, including the special looks (osd, card,
+ *   link, suggested-action, ...). Family 1 therefore states the default first, then
+ *   restates each special look, then the toolbar contexts that make a button flat, each
+ *   step later in the file and at least as specific as the one it corrects.
+ * - Plain GTK4 apps load it in the same provider as libadwaita.css, where specificity
+ *   counts. The button and entry rules are written to win there too; flat toolbar
+ *   buttons, whose libadwaita selectors are very specific, keep Adwaita's focus ring
+ *   colour in that path and nothing else depends on it.
+ * - The libadwaita `.linked` corner rules are restated after the button radius because a
+ *   radius shorthand set here would otherwise round the joined edges again.
+ * - Values that are not part of the palette (sizes, shadows, the white knob) are literals
+ *   here; roundness is applied through --hx-radius-*.
+ */
+
+/* --- Palette bridge ------------------------
+ * Points libadwaita's own variables at the Hyprnux values. Everything below reads
+ * `--hx-*` directly except where a libadwaita rule already uses one of these variables.
+ *
+ * --accent-color (the accent as text on a surface) is left to libadwaita: it derives it
+ * from --accent-bg-color and keeps it legible on both light and dark surfaces, which the
+ * fill colour `accentStrong` alone does not guarantee on dark glass.
+ * The status text colours (--success-color, ...) keep libadwaita's derivation as well, and
+ * the *-fg-color below pick black or white from the fill's lightness (oklab L, threshold
+ * 0.7) so a bright green or amber fill never gets white text.
+ *
+ * --shade-color and the sidebar/popover shade colours stay libadwaita's: they are shadow
+ * colours (scroll undershoot, split-view shadow), which must stay dark. Only the header
+ * bar's shade (its 1px bottom line) and the card shade (row separators) become
+ * border_subtle.
+ */
+:root {
+  --accent-bg-color: var(--hx-accent-strong);
+  --accent-fg-color: var(--hx-on-accent);
+
+  --destructive-bg-color: var(--hx-danger);
+  --destructive-fg-color: oklab(from var(--hx-danger) calc((0.7 - l) * 100) 0 0);
+  --success-bg-color: var(--hx-success);
+  --success-fg-color: oklab(from var(--hx-success) calc((0.7 - l) * 100) 0 0);
+  --warning-bg-color: var(--hx-warning);
+  --warning-fg-color: oklab(from var(--hx-warning) calc((0.7 - l) * 100) 0 0);
+  --error-bg-color: var(--hx-danger);
+  --error-fg-color: oklab(from var(--hx-danger) calc((0.7 - l) * 100) 0 0);
+
+  /* Base: the window. */
+  --window-bg-color: var(--hx-surface-base);
+  --window-fg-color: var(--hx-text-primary);
+  /* Regular: content views and cards. */
+  --view-bg-color: var(--hx-surface-regular);
+  --view-fg-color: var(--hx-text-primary);
+  --card-bg-color: var(--hx-surface-regular);
+  --card-fg-color: var(--hx-text-primary);
+  --card-shade-color: var(--hx-border-subtle);
+  /* Thin: header bars and sidebars. */
+  --headerbar-bg-color: var(--hx-surface-thin);
+  --headerbar-fg-color: var(--hx-text-primary);
+  --headerbar-backdrop-color: var(--hx-surface-thin);
+  /* Thin surfaces have no edge in hyprnux-ui, so no line under the header bar. */
+  --headerbar-shade-color: transparent;
+  --sidebar-bg-color: var(--hx-surface-thin);
+  --sidebar-fg-color: var(--hx-text-primary);
+  --sidebar-backdrop-color: var(--hx-surface-thin);
+  --sidebar-border-color: var(--hx-border-subtle);
+  --secondary-sidebar-bg-color: var(--hx-surface-thin);
+  --secondary-sidebar-fg-color: var(--hx-text-primary);
+  --secondary-sidebar-backdrop-color: var(--hx-surface-thin);
+  --secondary-sidebar-border-color: var(--hx-border-subtle);
+  /* Thick: dialogs. */
+  --dialog-bg-color: var(--hx-surface-thick);
+  --dialog-fg-color: var(--hx-text-primary);
+  /* Opaque: popovers and the placeholder behind thumbnails (an image can be transparent). */
+  --popover-bg-color: var(--hx-surface-popup);
+  --popover-fg-color: var(--hx-text-primary);
+  --thumbnail-bg-color: var(--hx-surface-popup);
+  --thumbnail-fg-color: var(--hx-text-primary);
+  /* Scrollbar thumbs get a 1px outline in this colour so they read over any content. */
+  --scrollbar-outline-color: var(--hx-surface-popup);
+  /* The selected segment of a segmented control (family 7): a Primary button. */
+  --active-toggle-bg-color: var(--hx-accent-strong);
+  --active-toggle-fg-color: var(--hx-on-accent);
+
+  --window-radius: var(--hx-radius-large);
+
+  /* Mode-dependent literals that are not palette colours (hyprnux-ui mixes toward white
+   * in dark and toward black in light). Light values here, dark under the media query. */
+  --hx-lift: rgba(0, 0, 0, 0.06);
+  --hx-solid-hover: rgba(0, 0, 0, 0.12);
+  --hx-sidebar-tint: rgba(0, 0, 0, 0.06);
+  --hx-shadow-raised: 0 6px 20px rgba(0, 0, 0, 0.16);
+  --hx-knob-edge: 0 0 0 1px var(--hx-border-emphasis);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --hx-lift: rgba(255, 255, 255, 0.06);
+    --hx-solid-hover: rgba(255, 255, 255, 0.12);
+    --hx-sidebar-tint: rgba(0, 0, 0, 0.08);
+    --hx-shadow-raised: 0 6px 20px rgba(0, 0, 0, 0.28);
+    --hx-knob-edge: 0 0 0 0 transparent;
+  }
+}
+
+/* --- Surfaces (elevation tiers) ------------------------
+ * Window Base, header bar / sidebar Thin, content views and cards Regular (radius
+ * medium, 1px border_subtle), dialogs Thick (radius large), popovers opaque (family 8).
+ * The fills come from the variables above; this section adds radii, edges and the
+ * sidebar recess.
+ */
+
+/* Cards: libadwaita's soft outer shadow becomes the 1px border_subtle edge. */
+list.boxed-list:not(.osd),
+list.content:not(.osd),
+list.boxed-list-separate:not(.osd) > row {
+  border-radius: var(--hx-radius-medium);
+  box-shadow: 0 0 0 1px var(--hx-border-subtle);
+}
+/* hyprnux-ui's card() is borderless. */
+.card:not(.osd) {
+  border-radius: var(--hx-radius-medium);
+  box-shadow: none;
+}
+
+/* Sidebar recess: a flat black tint over the Thin fill (8% dark, 6% light). */
+.sidebar-pane {
+  background-image: image(var(--hx-sidebar-tint));
+}
+.sidebar-pane .sidebar-pane {
+  background-image: none;
+}
+
+/* libadwaita rounds the first and last row of a card with a literal 12px. */
+list.boxed-list > row:first-child,
+list.content > row:first-child,
+list.boxed-list > row:first-child.expander row.header,
+list.content > row:first-child.expander row.header {
+  border-top-left-radius: var(--hx-radius-medium);
+  border-top-right-radius: var(--hx-radius-medium);
+}
+list.boxed-list > row:last-child,
+list.content > row:last-child,
+list.boxed-list > row:last-child.expander:not(:checked),
+list.boxed-list > row:last-child.expander:not(:checked) row.header,
+list.content > row:last-child.expander:not(:checked) row.header,
+list.boxed-list > row:last-child.expander:checked list.nested,
+list.content > row:last-child.expander:checked list.nested,
+list.boxed-list > row:last-child.expander:checked list.nested > row:last-child,
+list.content > row:last-child.expander:checked list.nested > row:last-child,
+list.boxed-list-separate > row.expander.expander:checked list.nested > row:last-child {
+  border-bottom-left-radius: var(--hx-radius-medium);
+  border-bottom-right-radius: var(--hx-radius-medium);
+}
+
+frame,
+.frame {
+  border-color: var(--hx-border-subtle);
+}
+frame {
+  border-radius: var(--hx-radius-medium);
+}
+
+/* Split views: the sidebar page is Thin (variables above); the content page is a
+ * Regular card inset 8px from the window edges and from the sidebar (hyprnux-ui's
+ * Card composition), radius medium, 1px border_subtle, so the window's Base glass frames
+ * it and its density reads against the sidebar. A collapsed split view (`.isolated`)
+ * shows one page full-bleed and keeps a plain Regular fill. The page nested in a
+ * sidebar keeps the secondary sidebar colour and the libadwaita divider, so the two
+ * libadwaita rules for it are restated and the card geometry is reset. */
+.content-pane {
+  background-color: var(--hx-surface-regular);
+  color: var(--hx-text-primary);
+}
+:not(.isolated) > .content-pane {
+  margin: 8px 8px 8px 0;
+  border-radius: var(--hx-radius-medium);
+  box-shadow: 0 0 0 1px var(--hx-border-subtle);
+}
+:not(.isolated) > .content-pane:dir(rtl) {
+  margin: 8px 0 8px 8px;
+}
+:not(.isolated) > .content-pane :not(.isolated) > .sidebar-pane,
+:not(.isolated) > .sidebar-pane :not(.isolated) > .content-pane {
+  background-color: var(--secondary-sidebar-bg-color);
+  color: var(--secondary-sidebar-fg-color);
+}
+:not(.isolated) > .sidebar-pane :not(.isolated) > .content-pane {
+  margin: 0;
+  border-radius: 0;
+}
+:not(.isolated) > .sidebar-pane :not(.isolated) > .content-pane:dir(ltr) {
+  box-shadow: inset -1px 0 var(--secondary-sidebar-border-color);
+}
+:not(.isolated) > .sidebar-pane :not(.isolated) > .content-pane:dir(rtl) {
+  box-shadow: inset 1px 0 var(--secondary-sidebar-border-color);
+}
+.sidebar-pane .sidebar-pane {
+  background-color: transparent;
+  color: inherit;
+}
+
+/* GtkTreeView paints its background twice, once for the widget and once again under
+ * every row (the rows and the empty area below them alike), so a translucent tint ends
+ * up compounded and reads near-opaque (Regular .58 light becomes .84 over the window).
+ * The view colour is therefore written with the alpha that gives the Regular density
+ * once the two layers are stacked: a' = 1 - sqrt(1 - a). Selected rows paint their own
+ * fill and keep it. Header buttons paint once and stay at plain Regular over the window,
+ * so the header row reads a step lighter than the rows, as a Thin bar would. */
+treeview.view {
+  background-color: rgb(from var(--view-bg-color) r g b / calc(1 - sqrt(1 - alpha)));
+}
+
+/* Dialogs: Thick, radius large. The generic AdwDialog sheet uses the window colour in
+ * libadwaita, so it is pointed at the dialog colour here. */
+dialog-host > dialog.background sheet {
+  background-color: var(--dialog-bg-color);
+  color: var(--dialog-fg-color);
+}
+floating-sheet > sheet,
+dialog-host > dialog.alert sheet {
+  border-radius: var(--hx-radius-large);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4),
+    0 0 0 1px color-mix(in srgb, var(--hx-border-subtle) 50%, var(--hx-border-emphasis));
+}
+window.dialog.message.csd:not(.solid-csd) {
+  border-radius: var(--hx-radius-large);
+}
+
+/* --- Family 1: buttons ------------------------
+ * Radius medium, height 36 (hyprnux-ui stacks padding on a 32px control, ~42px; open
+ * question, sizes untouched); default = surface_regular fill with a 1px border_subtle,
+ * border_emphasis on hover and press;
+ * suggested = accent_strong (libadwaita, through the palette bridge); destructive =
+ * danger; flat and toolbar buttons are transparent until hover. Hover and pressed are
+ * overlays (background-image) on top of whatever fill the button has. Disabled keeps
+ * libadwaita's --disabled-opacity dimming of fill and text.
+ *
+ * Layout of the rules, lowest specificity first (libadwaita apps ignore specificity
+ * between providers, so what matters is that each step comes later and is at least as
+ * specific as the one it corrects): the default look, the special looks that restate
+ * their own fill and size, then the toolbar contexts that make a button flat.
+ */
+button,
+menubutton.suggested-action,
+menubutton.opaque,
+splitbutton {
+  border-radius: var(--hx-radius-medium);
+}
+button.circular,
+button.pill,
+menubutton.circular > button,
+menubutton.pill > button,
+menubutton.suggested-action.circular,
+menubutton.suggested-action.pill,
+menubutton.opaque.circular,
+menubutton.opaque.pill {
+  border-radius: 9999px;
+}
+menubutton.circular > button {
+  min-width: 34px;
+  min-height: 34px;
+}
+
+/* Default fill and size. */
+button {
+  font-weight: 500;
+}
+button:not(.flat) {
+  background-color: var(--hx-surface-regular);
+  box-shadow: inset 0 0 0 1px var(--hx-border-subtle);
+}
+/* Secondary actions (a button with a label) follow secondaryButtonStyle through
+ * hyprnux.css's --hx-secondary-*: flat (the look above) or raised (a pill of its own
+ * fill and edge over a drop shadow). The fallbacks are flat. Same specificity as the
+ * default look and after it: every special look and toolbar context below still wins,
+ * and resets the variables to flat where a button is not a secondary action. */
+button.text-button,
+button.image-text-button {
+  border-radius: var(--hx-secondary-radius, var(--hx-radius-medium));
+  background-color: var(--hx-secondary-fill, var(--hx-surface-regular));
+  box-shadow: inset 0 0 0 1px var(--hx-secondary-edge, var(--hx-border-subtle)),
+    0 var(--hx-secondary-shadow-offset, 0) var(--hx-secondary-shadow-blur, 0) var(--hx-secondary-shadow, transparent);
+}
+button.text-button,
+button.image-text-button,
+button.image-button,
+dropdown > button {
+  min-height: 26px;
+}
+button.image-button {
+  min-width: 26px;
+}
+
+/* The special looks, restated because the rules above would otherwise replace them. */
+button.flat,
+button.link {
+  background-color: transparent;
+  box-shadow: none;
+  min-height: 24px;
+}
+button.image-button.flat {
+  min-width: 24px;
+}
+button.suggested-action,
+button.suggested-action:checked {
+  background-color: var(--accent-bg-color);
+  box-shadow: none;
+}
+button.opaque {
+  background-color: color-mix(in srgb, var(--window-bg-color) 85%, var(--window-fg-color));
+  box-shadow: none;
+}
+button.osd,
+menubutton.osd > button {
+  background-color: rgba(0, 0, 0, 0.65);
+  box-shadow: none;
+  min-width: 32px;
+  min-height: 32px;
+}
+button.card {
+  background-color: var(--card-bg-color);
+  min-height: 24px;
+}
+button.circular {
+  min-width: 34px;
+  min-height: 34px;
+}
+button.pill {
+  min-height: 24px;
+}
+button.sidebar-button {
+  min-height: 26px;
+  min-width: 26px;
+}
+button.emoji-section.image-button {
+  min-height: 32px;
+  min-width: 32px;
+}
+/* Not secondary actions: the special looks, segmented (linked) groups and the toolbar
+ * contexts keep the flat secondary look whatever the setting. */
+button.flat,
+button.link,
+button.suggested-action,
+button.destructive-action,
+button.opaque,
+button.osd,
+button.card,
+button.circular,
+button.pill,
+.linked,
+headerbar,
+.toolbar,
+actionbar,
+searchbar,
+tabbar,
+popover.menu {
+  --hx-secondary-radius: var(--hx-radius-medium);
+  --hx-secondary-fill: var(--hx-surface-regular);
+  --hx-secondary-fill-hover: var(--hx-surface-regular);
+  --hx-secondary-fill-pressed: var(--hx-surface-regular);
+  --hx-secondary-edge: var(--hx-border-subtle);
+  --hx-secondary-edge-hover: var(--hx-border-emphasis);
+  --hx-secondary-overlay-hover: var(--hx-lift);
+  --hx-secondary-overlay-pressed: rgba(0, 0, 0, 0.08);
+  --hx-secondary-shadow: transparent;
+  --hx-secondary-shadow-pressed: transparent;
+}
+
+/* Buttons inside other widgets keep libadwaita's sizes and flat look. */
+menubutton.suggested-action > button,
+menubutton.opaque > button,
+splitbutton.suggested-action > button,
+splitbutton.suggested-action > menubutton > button,
+splitbutton.opaque > button,
+splitbutton.opaque > menubutton > button {
+  background-color: transparent;
+  box-shadow: none;
+}
+spinbutton.vertical > button.image-button:not(.flat) {
+  min-height: 24px;
+  min-width: 24px;
+}
+tabbar tab button.image-button {
+  min-height: 24px;
+  min-width: 24px;
+}
+
+/* Flat where libadwaita makes a button flat by its surroundings: toolbars and header
+ * bars (unless the button opted in with .raised), flat menu and split buttons, menu
+ * items, window controls, tab close buttons. Size goes back to libadwaita's 24. */
+headerbar button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+.toolbar button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+actionbar > revealer > box button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+searchbar > revealer > box button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+menubutton.flat > button:not(.flat),
+splitbutton.flat > button:not(.flat),
+splitbutton.flat > menubutton > button:not(.flat),
+windowcontrols > button:not(.flat),
+tabbar tab button:not(.flat) {
+  background-color: transparent;
+  box-shadow: none;
+  min-height: 24px;
+  min-width: 24px;
+}
+/* Buttons of a menu popover: the inline ones are flat, the circular row keeps its ring. */
+popover.menu button.model:not(.flat) {
+  background-color: transparent;
+  box-shadow: none;
+}
+popover.menu box.inline-buttons button.image-button.model {
+  min-height: 32px;
+  min-width: 32px;
+}
+popover.menu box.circular-buttons button.circular.image-button.model:not(.flat) {
+  box-shadow: inset 0 0 0 1px var(--hx-border-subtle);
+}
+/* Every button in those contexts keeps the 24px content height so a header bar does not
+ * grow (suggested and destructive buttons, and .raised ones, are still filled). */
+headerbar button.text-button,
+headerbar button.image-button,
+headerbar button.image-text-button,
+.toolbar button.text-button,
+.toolbar button.image-button,
+.toolbar button.image-text-button,
+actionbar > revealer > box button.text-button,
+actionbar > revealer > box button.image-button,
+actionbar > revealer > box button.image-text-button,
+searchbar > revealer > box button.text-button,
+searchbar > revealer > box button.image-button,
+searchbar > revealer > box button.image-text-button {
+  min-height: 24px;
+}
+/* ... and filled again inside a popover opened from such a toolbar, as in libadwaita. */
+headerbar popover button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):not(.flat),
+.toolbar popover button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):not(.flat),
+actionbar > revealer > box popover button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):not(.flat),
+searchbar > revealer > box popover button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):not(.flat),
+headerbar menubutton.raised > button:not(.suggested-action):not(.destructive-action):not(.opaque):not(.flat),
+.toolbar menubutton.raised > button:not(.suggested-action):not(.destructive-action):not(.opaque):not(.flat) {
+  background-color: var(--hx-surface-regular);
+  box-shadow: inset 0 0 0 1px var(--hx-border-subtle);
+  min-height: 26px;
+}
+
+/* Hover, pressed, toggled. The secondary look lifts its fill and takes the emphasis edge;
+ * ghost buttons (flat class, toolbar contexts) get the plain hover/pressed overlays. */
+button:not(.flat):hover:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  background-image: image(var(--hx-lift));
+  box-shadow: inset 0 0 0 1px var(--hx-border-emphasis);
+}
+button:not(.flat).keyboard-activating:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque),
+button:not(.flat):active:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  background-image: image(rgba(0, 0, 0, 0.08));
+  box-shadow: inset 0 0 0 1px var(--hx-border-emphasis);
+}
+/* Secondary actions: their own fill per state (raised) or the overlays above (flat).
+ * Exactly the specificity of the two rules above, after them: the toolbar contexts
+ * below stay above. Disabled keeps libadwaita's dimming, without the drop shadow. */
+button.text-button:hover:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action),
+button.image-text-button:hover:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) {
+  background-color: var(--hx-secondary-fill-hover, var(--hx-surface-regular));
+  background-image: image(var(--hx-secondary-overlay-hover, var(--hx-lift)));
+  box-shadow: inset 0 0 0 1px var(--hx-secondary-edge-hover, var(--hx-border-emphasis)),
+    0 var(--hx-secondary-shadow-offset, 0) var(--hx-secondary-shadow-blur, 0) var(--hx-secondary-shadow, transparent);
+}
+button.text-button.keyboard-activating:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action),
+button.text-button:active:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action),
+button.image-text-button:active:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action) {
+  background-color: var(--hx-secondary-fill-pressed, var(--hx-surface-regular));
+  background-image: image(var(--hx-secondary-overlay-pressed, rgba(0, 0, 0, 0.08)));
+  box-shadow: inset 0 0 0 1px var(--hx-secondary-edge-hover, var(--hx-border-emphasis)),
+    0 var(--hx-secondary-shadow-offset-pressed, 0) var(--hx-secondary-shadow-blur, 0) var(--hx-secondary-shadow-pressed, transparent);
+}
+button.text-button:disabled:not(.flat):not(.suggested-action):not(.destructive-action),
+button.image-text-button:disabled:not(.flat):not(.suggested-action):not(.destructive-action) {
+  box-shadow: inset 0 0 0 1px var(--hx-secondary-edge, var(--hx-border-subtle));
+}
+button.flat:hover,
+button.link:hover,
+headerbar button:not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):hover,
+.toolbar button:not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):hover,
+actionbar > revealer > box button:not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):hover,
+searchbar > revealer > box button:not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):hover,
+menubutton.flat > button:not(.flat):hover,
+splitbutton.flat > button:not(.flat):hover,
+splitbutton.flat > menubutton > button:not(.flat):hover,
+tabbar tab button:not(.flat):hover,
+popover.menu button.model:not(.flat):hover {
+  background-image: image(var(--hx-hover));
+  box-shadow: none;
+}
+button.flat:active,
+button.link:active,
+headerbar button:not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):active,
+.toolbar button:not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):active,
+actionbar > revealer > box button:not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):active,
+searchbar > revealer > box button:not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):active,
+menubutton.flat > button:not(.flat):active,
+splitbutton.flat > button:not(.flat):active,
+splitbutton.flat > menubutton > button:not(.flat):active,
+tabbar tab button:not(.flat):active,
+popover.menu button.model:not(.flat):active {
+  background-image: image(var(--hx-pressed));
+  box-shadow: none;
+}
+button:checked:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  background-color: var(--hx-accent-container);
+  color: var(--hx-text-primary);
+}
+
+/* Solid buttons: 12% toward white (dark) or black (light) on hover, 16% black pressed,
+ * 35% opacity when disabled. */
+button.suggested-action:hover,
+menubutton.suggested-action > button:hover,
+splitbutton.suggested-action > button:hover,
+splitbutton.suggested-action > menubutton > button:hover {
+  background-color: var(--accent-bg-color);
+  background-image: image(var(--hx-solid-hover));
+}
+button.suggested-action.keyboard-activating,
+button.suggested-action:active,
+menubutton.suggested-action > button:active,
+splitbutton.suggested-action > button:active,
+splitbutton.suggested-action > menubutton > button:active {
+  background-color: var(--accent-bg-color);
+  background-image: image(rgba(0, 0, 0, 0.16));
+}
+button.suggested-action:disabled,
+button.destructive-action:disabled {
+  opacity: 0.35;
+}
+
+/* Destructive: danger fill. The palette bridge already sets --destructive-*; libadwaita
+ * draws this button as red text on a faint red fill, so the fill is restated. */
+button.destructive-action,
+menubutton.destructive-action > button,
+splitbutton.destructive-action > button,
+splitbutton.destructive-action > menubutton > button {
+  background-color: var(--destructive-bg-color);
+  color: var(--destructive-fg-color);
+  box-shadow: none;
+}
+button.destructive-action:hover,
+menubutton.destructive-action > button:hover,
+splitbutton.destructive-action > button:hover,
+splitbutton.destructive-action > menubutton > button:hover {
+  background-color: var(--destructive-bg-color);
+  background-image: image(var(--hx-solid-hover));
+}
+button.destructive-action.keyboard-activating,
+button.destructive-action:active,
+menubutton.destructive-action > button.keyboard-activating,
+menubutton.destructive-action > button:active,
+splitbutton.destructive-action > button:active,
+splitbutton.destructive-action > menubutton > button:active {
+  background-color: var(--destructive-bg-color);
+  background-image: image(rgba(0, 0, 0, 0.16));
+}
+button.destructive-action:checked,
+menubutton.destructive-action > button:checked,
+splitbutton.destructive-action > button:checked,
+splitbutton.destructive-action > menubutton > button:checked {
+  background-color: var(--destructive-bg-color);
+  background-image: image(rgba(0, 0, 0, 0.16));
+  color: var(--destructive-fg-color);
+}
+
+/* Joined edges of linked buttons (libadwaita's rules, restated after the radius above). */
+.linked:not(.vertical) > button:dir(ltr):not(:first-child),
+.linked:not(.vertical) > button:dir(rtl):not(:last-child),
+.linked:not(.vertical) > menubutton:dir(ltr):not(:first-child) > button,
+.linked:not(.vertical) > menubutton:dir(rtl):not(:last-child) > button,
+.linked:not(.vertical) > dropdown:dir(ltr):not(:first-child) > button,
+.linked:not(.vertical) > combobox:dir(ltr):not(:first-child) > button,
+.linked:not(.vertical) > dropdown:dir(rtl):not(:last-child) > button,
+.linked:not(.vertical) > combobox:dir(rtl):not(:last-child) > button {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.linked:not(.vertical) > button:dir(ltr):not(:last-child),
+.linked:not(.vertical) > button:dir(rtl):not(:first-child),
+.linked:not(.vertical) > menubutton:dir(ltr):not(:last-child) > button,
+.linked:not(.vertical) > menubutton:dir(rtl):not(:first-child) > button,
+.linked:not(.vertical) > dropdown:dir(ltr):not(:last-child) > button,
+.linked:not(.vertical) > combobox:dir(ltr):not(:last-child) > button,
+.linked:not(.vertical) > dropdown:dir(rtl):not(:first-child) > button,
+.linked:not(.vertical) > combobox:dir(rtl):not(:first-child) > button {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.linked.vertical > button:not(:first-child),
+.linked.vertical > menubutton:not(:first-child) > button,
+.linked.vertical > dropdown:not(:first-child) > button,
+.linked.vertical > combobox:not(:first-child) > button {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.linked.vertical > button:not(:last-child),
+.linked.vertical > menubutton:not(:last-child) > button,
+.linked.vertical > dropdown:not(:last-child) > button,
+.linked.vertical > combobox:not(:last-child) > button {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+splitbutton > button:dir(ltr),
+splitbutton > menubutton > button:dir(rtl) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+splitbutton > button:dir(rtl),
+splitbutton > menubutton > button:dir(ltr) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+/* --- Family 2: text entries, spin boxes, search fields ------------------------
+ * Height 32, radius medium, Thick fill, 1px border_subtle -> border_emphasis on hover ->
+ * a 2px border_focus edge INSIDE the frame on focus (no outer ring). The spin box is one
+ * frame (Thick fill, the midpoint edge, radius large, no hover or focus swap) around
+ * libadwaita's inline - / + cells, which lose their own fill and edge.
+ */
+entry:not(.flat),
+spinbutton:not(.flat) {
+  min-height: 32px;
+  border-radius: var(--hx-radius-medium);
+  background-color: var(--hx-surface-thick);
+  box-shadow: inset 0 0 0 1px var(--hx-border-subtle);
+}
+entry:not(.flat) {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+entry:not(.flat):hover {
+  box-shadow: inset 0 0 0 1px var(--hx-border-emphasis);
+}
+spinbutton:not(.flat):not(.vertical) {
+  border-radius: var(--hx-radius-large);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hx-border-subtle) 50%, var(--hx-border-emphasis));
+}
+/* Invalid: danger edge (2px inside on focus) and a 10% danger fill. */
+entry.error:not(.flat),
+spinbutton.error:not(.flat) {
+  background-color: color-mix(in srgb, var(--hx-surface-thick), var(--hx-danger) 10%);
+  box-shadow: inset 0 0 0 1px var(--hx-danger);
+}
+entry.error:focus-within,
+spinbutton.error:focus-within {
+  outline-color: var(--hx-danger);
+}
+/* Fields that libadwaita embeds in a row or a tree draw their own frame. */
+row.spin spinbutton,
+row.spin spinbutton:hover {
+  background-color: transparent;
+  box-shadow: none;
+}
+treeview entry:not(.flat),
+treeview entry:not(.flat):hover,
+treeview spinbutton:not(.vertical):not(.flat) {
+  border-radius: 0;
+  background-color: var(--view-bg-color);
+  box-shadow: none;
+}
+treeview spinbutton:not(.vertical):not(.flat) {
+  min-height: 0;
+}
+spinbutton > button.image-button.up:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque),
+spinbutton > button.image-button.down:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  background-color: transparent;
+  box-shadow: none;
+  border-color: var(--hx-border-subtle);
+}
+/* 32px stepper cells with the hover and pressed overlays of a ghost button. */
+spinbutton:not(.vertical) > button.image-button:not(.flat) {
+  min-width: 32px;
+  min-height: 32px;
+}
+spinbutton > button.image-button.up:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):hover,
+spinbutton > button.image-button.down:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):hover {
+  background-image: image(var(--hx-hover));
+  box-shadow: none;
+}
+spinbutton > button.image-button.up:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):active,
+spinbutton > button.image-button.down:not(.flat):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):active {
+  background-image: image(var(--hx-pressed));
+  box-shadow: none;
+}
+spinbutton:not(.vertical) > button.image-button.up:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):dir(ltr):last-child,
+spinbutton:not(.vertical) > button.image-button.down:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):dir(ltr):last-child {
+  border-radius: 0 var(--hx-radius-large) var(--hx-radius-large) 0;
+}
+spinbutton:not(.vertical) > button.image-button.up:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):dir(rtl):first-child,
+spinbutton:not(.vertical) > button.image-button.down:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):dir(rtl):first-child {
+  border-radius: var(--hx-radius-large) 0 0 var(--hx-radius-large);
+}
+spinbutton.vertical > button.image-button.up:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):last-child,
+spinbutton.vertical > button.image-button.down:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):last-child {
+  border-radius: 0 0 var(--hx-radius-medium) var(--hx-radius-medium);
+}
+spinbutton.vertical > button.image-button.up:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):first-child,
+spinbutton.vertical > button.image-button.down:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):first-child {
+  border-radius: var(--hx-radius-medium) var(--hx-radius-medium) 0 0;
+}
+
+/* Joined edges of linked fields (libadwaita's rules, restated after the radius above). */
+.linked:not(.vertical) > entry:dir(ltr):not(:first-child),
+.linked:not(.vertical) > entry:dir(rtl):not(:last-child),
+.linked:not(.vertical) > spinbutton:dir(ltr):not(:first-child),
+.linked:not(.vertical) > spinbutton:dir(rtl):not(:last-child) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.linked:not(.vertical) > entry:dir(ltr):not(:last-child),
+.linked:not(.vertical) > entry:dir(rtl):not(:first-child),
+.linked:not(.vertical) > spinbutton:dir(ltr):not(:last-child),
+.linked:not(.vertical) > spinbutton:dir(rtl):not(:first-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.linked.vertical entry:not(:first-child),
+.linked.vertical spinbutton:not(:first-child) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.linked.vertical entry:not(:last-child),
+.linked.vertical spinbutton:not(:last-child) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+/* --- Families 3 and 4: check boxes, radios, switches ------------------------
+ * Check 18px radius small, radio circular, both transparent with a 1px border_subtle edge
+ * (border_emphasis on hover) when off and no hover or pressed fill. A check is an
+ * accent_glyph_fill fill with a white mark when on; a radio is a transparent disc with an
+ * accent ring and an accent dot. Switch 40x20 pill, toggle_off / accent_glyph_fill track, 12px white
+ * knob, no track edge, no shadow, no hover state.
+ */
+check,
+radio {
+  min-height: 12px;
+  min-width: 12px;
+  -gtk-icon-size: 12px;
+  padding: 3px;
+}
+check {
+  border-radius: var(--hx-radius-small);
+}
+check:not(:checked):not(:indeterminate),
+radio:not(:checked):not(:indeterminate) {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: inset 0 0 0 1px var(--hx-border-subtle);
+}
+check:not(:checked):not(:indeterminate):hover,
+radio:not(:checked):not(:indeterminate):hover,
+check:not(:checked):not(:indeterminate):active,
+radio:not(:checked):not(:indeterminate):active {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: inset 0 0 0 1px var(--hx-border-emphasis);
+}
+/* On fill: accent_glyph_fill (hyprnux-ui), accentStrong for a values file written
+ * before that key existed. Radios keep accent. */
+check:checked,
+check:indeterminate {
+  background-color: var(--hx-accent-glyph-fill, var(--hx-accent-strong));
+}
+check:checked:hover,
+check:indeterminate:hover {
+  background-image: image(var(--hx-solid-hover));
+}
+radio:checked,
+radio:checked:hover,
+radio:checked:active,
+radio:indeterminate,
+radio:indeterminate:hover,
+radio:indeterminate:active {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: inset 0 0 0 2px var(--hx-accent);
+  color: var(--hx-accent);
+}
+
+switch {
+  border-radius: 999px;
+  padding: 4px;
+  min-width: 32px;
+  background-color: var(--hx-toggle-off);
+  box-shadow: none;
+}
+switch:hover,
+switch:active {
+  background-image: none;
+}
+switch:checked {
+  background-color: var(--hx-accent-glyph-fill, var(--hx-accent-strong));
+  box-shadow: none;
+}
+switch > slider {
+  min-width: 12px;
+  min-height: 12px;
+  border-radius: 999px;
+  background-color: white;
+  box-shadow: var(--hx-knob-edge);
+}
+switch:checked > slider {
+  background-color: var(--accent-fg-color);
+  box-shadow: none;
+}
+
+/* --- Family 5: sliders and progress bars ------------------------
+ * 4px pill track (empty part hover_overlay, filled part accent), 16px white knob with a
+ * 1px border_subtle hairline (border_focus while dragging), no shadow; the keyboard ring
+ * surrounds the whole slider. Progress 6px pill.
+ */
+scale > trough,
+scale > trough > fill,
+progressbar > trough {
+  background-color: var(--hx-hover);
+  border-radius: 999px;
+}
+scale.horizontal > trough {
+  min-height: 4px;
+}
+scale.vertical > trough {
+  min-width: 4px;
+}
+scale > trough > highlight,
+progressbar > trough > progress {
+  border-radius: 999px;
+  background-color: var(--hx-accent);
+}
+scale > trough > slider {
+  min-width: 16px;
+  min-height: 16px;
+  border-radius: 999px;
+  background-color: white;
+  box-shadow: 0 0 0 1px var(--hx-border-subtle);
+}
+scale:hover > trough > slider,
+scale:active > trough > slider {
+  background-color: white;
+}
+scale:active > trough > slider {
+  box-shadow: 0 0 0 1px var(--hx-border-focus);
+}
+progressbar.horizontal > trough,
+progressbar.horizontal > trough > progress {
+  min-height: 6px;
+}
+progressbar.vertical > trough,
+progressbar.vertical > trough > progress {
+  min-width: 6px;
+}
+progressbar.osd > trough,
+progressbar.osd > trough > progress {
+  border-radius: 0;
+}
+progressbar.osd.horizontal > trough,
+progressbar.osd.horizontal > trough > progress {
+  min-height: 2px;
+}
+progressbar.osd.vertical > trough,
+progressbar.osd.vertical > trough > progress {
+  min-width: 2px;
+}
+
+/* --- Family 6: combo boxes and drop-downs ------------------------
+ * A default button (family 1) with libadwaita's chevron; the list is a menu
+ * (family 8). Only the height of the old GtkComboBox button is aligned.
+ */
+combobox button {
+  min-height: 32px;
+}
+/* Drawn like a text entry, not a button: Thick fill, border_subtle -> border_emphasis on
+ * hover, no pressed or open styling, 12px label padding, regular weight. */
+dropdown > button:not(.flat),
+combobox button:not(.flat),
+dropdown button.toggle:not(.flat) {
+  background-color: var(--hx-surface-thick);
+  background-image: none;
+  box-shadow: inset 0 0 0 1px var(--hx-border-subtle);
+  font-weight: 400;
+  padding-left: 12px;
+  min-height: 32px;
+}
+dropdown > button:not(.flat):hover:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque),
+combobox button:not(.flat):hover:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque),
+dropdown > button:not(.flat):active:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque),
+combobox button:not(.flat):active:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque),
+dropdown > button:not(.flat):checked:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque),
+combobox button:not(.flat):checked:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  background-color: var(--hx-surface-thick);
+  background-image: none;
+  box-shadow: inset 0 0 0 1px var(--hx-border-emphasis);
+  color: var(--hx-text-primary);
+}
+dropdown:not(:hover) > button:not(:hover):not(:checked):not(:active),
+combobox:not(:hover) button:not(:hover):not(:checked):not(:active) {
+  box-shadow: inset 0 0 0 1px var(--hx-border-subtle);
+}
+dropdown arrow,
+combobox arrow {
+  color: var(--hx-text-disabled);
+}
+
+/* --- Family 7: tabs, view switchers, segmented controls ------------------------
+ * No container: a row of medium-radius buttons, the selected segment a solid accent_strong
+ * button with on_accent text, the others ghost. libadwaita's toggle group and view
+ * switcher already have that shape and only get the fills below. A GtkNotebook has no
+ * container to shape (its header is a bar attached to the page), so its tabs take the
+ * same segment look and only the underline goes.
+ */
+toggle-group,
+viewswitcher {
+  background-color: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+viewswitcher {
+  padding: 0;
+}
+toggle-group > toggle,
+viewswitcher button.toggle:not(.flat) {
+  border-radius: var(--hx-radius-medium);
+  color: var(--hx-text-primary);
+}
+viewswitcher button.toggle:not(.flat) {
+  background-color: transparent;
+  box-shadow: none;
+}
+toggle-group > toggle:checked,
+viewswitcher button.toggle:checked:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  background-color: var(--active-toggle-bg-color);
+  color: var(--active-toggle-fg-color);
+  box-shadow: none;
+}
+toggle-group > toggle:checked:hover,
+viewswitcher button.toggle:checked:hover:not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  background-image: image(var(--hx-solid-hover));
+}
+toggle-group > toggle:hover:not(:checked) {
+  background-color: var(--hx-hover);
+}
+toggle-group > toggle:active:not(:checked) {
+  background-color: var(--hx-pressed);
+}
+
+notebook > header > tabs > tab {
+  border-radius: var(--hx-radius-medium);
+}
+notebook > header.top > tabs > tab:hover,
+notebook > header.top > tabs > tab:checked,
+notebook > header.bottom > tabs > tab:hover,
+notebook > header.bottom > tabs > tab:checked,
+notebook > header.left > tabs > tab:hover,
+notebook > header.left > tabs > tab:checked,
+notebook > header.right > tabs > tab:hover,
+notebook > header.right > tabs > tab:checked {
+  box-shadow: none;
+}
+notebook > header.top > tabs > tab:hover:not(:checked),
+notebook > header.bottom > tabs > tab:hover:not(:checked),
+notebook > header.left > tabs > tab:hover:not(:checked),
+notebook > header.right > tabs > tab:hover:not(:checked) {
+  background-color: var(--hx-hover);
+}
+notebook > header.top > tabs > tab:checked,
+notebook > header.bottom > tabs > tab:checked,
+notebook > header.left > tabs > tab:checked,
+notebook > header.right > tabs > tab:checked {
+  background-color: var(--active-toggle-bg-color);
+  color: var(--active-toggle-fg-color);
+  box-shadow: none;
+}
+
+/* --- Family 8: menus and popovers ------------------------
+ * Opaque surface_popup (palette bridge), radius medium, 1px border_subtle, soft shadow;
+ * no panel padding beyond 4px at the sides; rows are a 32px pitch with a 28px highlight
+ * (2px above and below, radius 6px) filled with text_primary at 10%; separators in
+ * border_subtle.
+ */
+popover:not(.touch-selection):not(.magnifier) > contents,
+popover:not(.touch-selection):not(.magnifier) > arrow {
+  border-color: var(--hx-border-subtle);
+  box-shadow: var(--hx-shadow-raised);
+}
+popover:not(.touch-selection):not(.magnifier) > contents {
+  border-radius: var(--hx-radius-medium);
+}
+popover.menu > contents {
+  padding: 0 4px;
+}
+popover.menu modelbutton {
+  min-height: 28px;
+  margin: 2px 0;
+  border-radius: 6px;
+}
+popover.menu modelbutton:hover,
+popover.menu modelbutton:selected,
+popover.menu modelbutton:active {
+  background-color: color-mix(in srgb, var(--hx-text-primary) 10%, transparent);
+}
+popover.menu separator {
+  background-color: var(--hx-border-subtle);
+}
+
+/* --- Family 9: list, tree and sidebar selection ------------------------
+ * accent_container pill with primary text instead of libadwaita's translucent accent;
+ * hover in the same shape. Navigation sidebars follow hyprnux-ui's nav item: 32px rows,
+ * a pill of radius medium inset 12px from the sidebar edges, 4px between rows, 12px
+ * label padding, secondary text at rest and primary text when selected. Other lists
+ * keep their geometry (radius medium - 4), so a boxed list's first and last rows keep the
+ * card's corners.
+ */
+row:selected,
+child:selected,
+gridview > child:selected,
+list.boxed-list-separate > row:selected,
+.navigation-sidebar row:selected,
+.navigation-sidebar child:selected,
+.navigation-sidebar flowboxchild:selected {
+  background-color: var(--hx-accent-container);
+  color: var(--hx-text-primary);
+}
+.view:selected,
+.view:selected:focus,
+iconview:selected,
+treeview.view:selected,
+treeview.view:selected:focus,
+treeview.navigation-sidebar:selected,
+treeview.navigation-sidebar:selected:focus {
+  background-color: var(--hx-accent-container);
+  color: var(--hx-text-primary);
+}
+/* A GtkTreeView draws the selection once per cell, so a radius would round every
+ * column of the row; tree rows stay a plain bar. */
+.view:selected:not(treeview),
+iconview:selected {
+  border-radius: calc(var(--hx-radius-medium) - 4px);
+}
+listview > row:selected,
+columnview > listview > row:selected,
+list:not(.boxed-list):not(.content):not(.boxed-list-separate):not(.navigation-sidebar) > row:selected,
+gridview > child:selected {
+  border-radius: calc(var(--hx-radius-medium) - 4px);
+}
+gridview > child {
+  border-radius: calc(var(--hx-radius-medium) - 4px);
+}
+
+/* Navigation sidebar rows: geometry and text of hyprnux-ui's nav_item. */
+.navigation-sidebar > row,
+.navigation-sidebar > child,
+.navigation-sidebar > flowboxchild {
+  border-radius: var(--hx-radius-medium);
+}
+.navigation-sidebar > row {
+  min-height: 32px;
+  margin: 0 12px 4px;
+  padding: 0 12px;
+  color: var(--hx-text-secondary);
+}
+.navigation-sidebar > row:selected,
+.navigation-sidebar > row:selected:hover,
+.navigation-sidebar > row:selected:active {
+  color: var(--hx-text-primary);
+}
+/* Sidebars that pad their own items keep doing so. */
+sidebar .navigation-sidebar > row,
+placessidebar .navigation-sidebar > row {
+  padding: 0;
+}
+.navigation-sidebar > row:selected,
+.navigation-sidebar > child:selected,
+.navigation-sidebar > flowboxchild:selected {
+  border-radius: var(--hx-radius-medium);
+}
+
+/* Hover and pressed in the same pill, on plain (non-boxed) lists and sidebars. */
+.navigation-sidebar row.activatable:not(:selected):hover,
+.navigation-sidebar child.activatable:not(:selected):hover,
+.navigation-sidebar flowboxchild:not(:selected):hover,
+listview > row.activatable:not(:selected):hover,
+gridview > child.activatable:not(:selected):hover,
+list:not(.boxed-list):not(.content):not(.boxed-list-separate) > row.activatable:not(:selected):hover {
+  background-color: var(--hx-hover);
+}
+.navigation-sidebar row.activatable:not(:selected):active,
+.navigation-sidebar child.activatable:not(:selected):active,
+.navigation-sidebar flowboxchild:not(:selected):active,
+listview > row.activatable:not(:selected):active,
+gridview > child.activatable:not(:selected):active,
+list:not(.boxed-list):not(.content):not(.boxed-list-separate) > row.activatable:not(:selected):active {
+  background-color: var(--hx-pressed);
+}
+/* A selected item shows no hover or pressed change: libadwaita's own overlay on
+ * selected rows is restated as the plain container fill. */
+row.activatable:selected:hover,
+child.activatable:selected:hover,
+gridview > child.activatable:selected:hover,
+.navigation-sidebar row.activatable:selected:hover,
+.navigation-sidebar child.activatable:selected:hover,
+.navigation-sidebar flowboxchild:selected:hover,
+row.activatable:selected:active,
+child.activatable:selected:active,
+gridview > child.activatable:selected:active,
+.navigation-sidebar row.activatable:selected:active,
+.navigation-sidebar child.activatable:selected:active,
+.navigation-sidebar flowboxchild:selected:active {
+  background-color: var(--hx-accent-container);
+  background-image: none;
+}
+
+/* --- Family 10: scrollbars ------------------------
+ * Overlay, no arrows (GTK4 has none), no track, a 6px pill thumb that never widens:
+ * border_subtle at rest, border_emphasis under the pointer and while dragged.
+ */
+scrollbar > range > trough > slider {
+  background-color: var(--hx-border-subtle);
+}
+scrollbar > range > trough > slider:hover,
+scrollbar > range > trough > slider:active {
+  background-color: var(--hx-border-emphasis);
+}
+scrollbar.overlay-indicator.hovering > range > trough {
+  background-color: transparent;
+}
+scrollbar.vertical > range > trough > slider {
+  min-width: 6px;
+}
+scrollbar.horizontal > range > trough > slider {
+  min-height: 6px;
+}
+
+/* --- Family 11: tooltips ------------------------
+ * Opaque surface_popup, radius small, 1px Thick edge (midpoint of border_subtle and
+ * border_emphasis), Raised shadow, caption text in text_tertiary.
+ */
+tooltip {
+  border-radius: var(--hx-radius-small);
+  font-size: 0.85em;
+}
+tooltip.background {
+  background-color: var(--hx-surface-popup);
+  color: var(--hx-text-tertiary);
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--hx-border-subtle) 50%, var(--hx-border-emphasis));
+  box-shadow: var(--hx-shadow-raised);
+}
+
+/* --- Family 12: table header rows ------------------------
+ * Flat, text_secondary, 1px border_subtle separator, no gradient.
+ */
+columnview > header > button:not(.flat),
+treeview.view > header > button:not(.flat) {
+  background-color: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  min-height: 24px;
+  border-bottom: 1px solid var(--hx-border-subtle);
+}
+columnview > header > button > box,
+treeview.view > header > button > box {
+  color: var(--hx-text-secondary);
+}
+columnview > header > button:hover > box,
+treeview.view > header > button:hover > box {
+  color: var(--hx-text-primary);
+}
+
+/* --- Family 13: window controls ------------------------
+ * hyprnux-ui's window controls, from two values the generator writes for the chosen
+ * style: controls-idle (the dots at rest) and controls-handle (Handle's bar).
+ * Sizes are hyprnux-ui's (hyprnux-ui/src/tokens/sizing.rs, the single
+ * source): a 16px dot (chrome_dot) in a 27px cell (chrome_cell) and a glyph half the
+ * dot: the 16px symbolic icon draws its glyph in its middle 8px. GTK rounds padding to
+ * whole px, so a button is 26px and border-spacing adds the 27th between two buttons.
+ * Dots: the dots at controls-idle. Handle: the dots are invisible and a
+ * 36x5 bar (radius 2.5) sits centered in their place. Hovering the group shows the
+ * dots at chrome_idle with their glyphs; the hovered dot fills with chrome_close or
+ * chrome_fullscreen, pressed darkens 6%. Two buttons only, maximize and close
+ * (Hyprland has no minimize): the generator writes gtk-decoration-layout, and the
+ * portal publishes it live.
+ */
+windowcontrols {
+  border-spacing: 1px;
+  /* Handle's bar: two half-disc caps and the middle, side by side so the translucent
+   * pieces never overlap. */
+  background-repeat: no-repeat;
+  background-position: calc(50% - 16.75px) center, center, calc(50% + 16.75px) center;
+  background-size: 2.5px 5px, 31px 5px, 2.5px 5px;
+  background-image:
+    radial-gradient(circle 2.5px at 100% 50%, var(--hx-controls-handle) 98%, transparent),
+    linear-gradient(var(--hx-controls-handle), var(--hx-controls-handle)),
+    radial-gradient(circle 2.5px at 0% 50%, var(--hx-controls-handle) 98%, transparent);
+}
+windowcontrols:hover,
+windowcontrols.empty {
+  background-image: none;
+}
+windowcontrols > button:not(.flat):not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) {
+  min-width: 16px;
+  min-height: 16px;
+  padding: 4px 5px;
+  border-radius: 999px;
+}
+windowcontrols > button > image {
+  -gtk-icon-size: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  border-radius: 999px;
+  color: transparent;
+  background-color: var(--hx-controls-idle);
+}
+windowcontrols:hover > button > image {
+  color: rgba(0, 0, 0, 0.9);
+  background-color: var(--hx-chrome-idle);
+}
+windowcontrols > button.close:hover > image {
+  background-color: var(--hx-chrome-close);
+}
+windowcontrols > button.maximize:hover > image {
+  background-color: var(--hx-chrome-fullscreen);
+}
+windowcontrols > button:active > image {
+  filter: brightness(0.94);
+}
+/* The dot is the only feedback: no header-bar button tint behind it. */
+windowcontrols > button:not(.flat):not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):hover,
+windowcontrols > button:not(.flat):not(.raised):not(.osd):not(.suggested-action):not(.destructive-action):not(.opaque):active {
+  background-image: none;
+}
+
+/* --- Focus ring and motion ------------------------
+ * 2px focus ring in border_focus, offset 2px, following the control radius; entries and
+ * spin boxes take the 2px edge inside their frame instead (no outer ring); items inside
+ * a scrolling list get the ring inside their box (offset -2px) so the list's clip does
+ * not cut it. 150 ms ease-out transitions on background, colour and box-shadow, none
+ * under reduce motion.
+ */
+button:focus:focus-visible,
+menubutton > button:focus:focus-visible,
+splitbutton > button:focus:focus-visible,
+splitbutton > menubutton > button:focus:focus-visible,
+switch:focus:focus-visible,
+checkbutton:focus:focus-visible,
+toggle-group > toggle:focus:focus-visible {
+  outline-color: var(--hx-border-focus);
+  outline-width: 2px;
+  outline-offset: 2px;
+}
+entry:focus-within,
+spinbutton:focus-within {
+  outline-color: var(--hx-border-focus);
+  outline-width: 2px;
+  outline-offset: -2px;
+}
+scale:focus:focus-visible {
+  outline-color: var(--hx-border-focus);
+  outline-width: 2px;
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+row:focus:focus-visible,
+gridview > child:focus:focus-visible,
+listview:focus:focus-visible,
+columnview:focus:focus-visible,
+treeview:focus:focus-visible,
+iconview:focus:focus-visible,
+list.boxed-list > row:focus:focus-visible,
+list.content > row:focus:focus-visible,
+list.boxed-list-separate > row:focus:focus-visible,
+.card.activatable:focus:focus-visible,
+button.card:focus:focus-visible {
+  outline-color: var(--hx-border-focus);
+  outline-width: 2px;
+  outline-offset: -2px;
+}
+
+button,
+entry,
+spinbutton,
+checkbutton,
+check,
+radio,
+switch,
+toggle-group > toggle,
+row,
+gridview > child,
+popover.menu modelbutton {
+  transition: background-color 150ms ease-out, background-image 150ms ease-out,
+    color 150ms ease-out, box-shadow 150ms ease-out, outline-color 150ms ease-out,
+    outline-width 150ms ease-out, outline-offset 150ms ease-out;
+}
+
+/* Reduce motion (`prefers-reduced-motion` needs GTK 4.20; older GTK reports a parsing
+ * warning for this block and skips it). `*` is enough for libadwaita apps (USER priority); in a plain GTK4 app the
+ * transition list above is repeated because a universal selector has no specificity. */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none;
+    animation: none;
+  }
+  button,
+  entry,
+  spinbutton,
+  checkbutton,
+  check,
+  radio,
+  switch,
+  toggle-group > toggle,
+  row,
+  gridview > child,
+  popover.menu modelbutton {
+    transition: none;
+  }
+}

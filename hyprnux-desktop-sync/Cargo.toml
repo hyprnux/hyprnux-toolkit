@@ -1,0 +1,34 @@
+[package]
+name = "hyprnux-desktop-sync"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "Pure generator for Hyprnux's desktop-wide font + dark/light sync (GTK/Qt/Hyprland)"
+
+[[bin]]
+name = "hyprnux-desktop-sync"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# `values`/`colors`/`zen`: the same accent/semantic-color
+# resolution, surface material model and radii every `hyprnux-ui` app uses, plus the palette
+# reader (`appearance::palette`) and the `appearance.json` parser
+# (`appearance::cascade::deserialize_tolerant`) — no `iced`, matching this
+# crate's own "pure JSON in/out" contract. A path dependency inside this repository,
+# same convention `hyprnux-ui`'s own Cargo.toml already uses for this crate.
+hyprnux-appearance = { path = "../hyprnux-appearance" }
+
+[features]
+# TEST ONLY. `test_data`: the path of `src`, for other crates' tests.
+# Turned on in dev-dependencies only, never in a build that ships
+# (a check in Hyprnux's own tooling reads the dependency tree of each
+# consumer and fails if the feature reaches a shipped build).
+test-data = []
+
+[dev-dependencies]
+# tests/cli.rs: each spawned binary gets a scratch home of its own
+# (`hyprnux_appearance::testing::ScratchDir`), removed once it has exited.
+hyprnux-appearance = { path = "../hyprnux-appearance", features = ["test-support"] }

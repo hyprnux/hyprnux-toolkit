@@ -1,0 +1,183 @@
+{
+  "id": "network-vpn",
+  "name": "$settings.vpn.name",
+  "icon": "shield-check",
+  "category": "System",
+  "order": 122,
+  "group": "$settings.network.group",
+  "groupIcon": "wifi-high",
+  "configPath": null,
+  "condition": { "present": { "command": "NetworkManager" } },
+  "sections": [
+    {
+      "title": "$settings.vpn.sections.connections",
+      "controls": [
+        {
+          "type": "list",
+          "source": "network",
+          "key": "vpn.connections",
+          "label": "$settings.vpn.connections",
+          "emptyText": "$settings.vpn.empty",
+          "itemToggle": {
+            "action": "toggle",
+            "dimOff": false
+          },
+          "itemActions": [
+            {
+              "id": "forget",
+              "label": "$settings.vpn.forget.button",
+              "style": "icon",
+              "icon": "trash",
+              "confirm": {
+                "title": "$settings.vpn.forget.title",
+                "body": "$settings.vpn.forget.body",
+                "confirmLabel": "$settings.vpn.forget.button"
+              }
+            },
+            {
+              "id": "details",
+              "label": "$settings.network.details.button",
+              "style": "icon",
+              "icon": "caret-right"
+            }
+          ],
+          "footer": [
+            {
+              "label": "$settings.vpn.importSetup",
+              "action": "import-setup"
+            },
+            {
+              "label": "$settings.vpn.wireguardSetup",
+              "action": "wireguard-setup"
+            }
+          ],
+          "forms": {
+            "import": {
+              "submitLabel": "$settings.vpn.import.submit",
+              "controls": [
+                {
+                  "type": "text",
+                  "key": "file",
+                  "label": "$settings.vpn.import.file",
+                  "placeholder": "$settings.vpn.import.filePlaceholder",
+                  "browse": "file:conf,ovpn",
+                  "required": true
+                }
+              ]
+            },
+            "wireguard": {
+              "submitLabel": "$settings.vpn.wireguard.submit",
+              "controls": [
+                {
+                  "type": "text",
+                  "key": "name",
+                  "label": "$settings.vpn.wireguard.name",
+                  "required": true
+                },
+                {
+                  "type": "password",
+                  "key": "privateKey",
+                  "label": "$settings.vpn.wireguard.privateKey",
+                  "required": true
+                },
+                {
+                  "type": "text",
+                  "key": "address",
+                  "label": "$settings.vpn.wireguard.address",
+                  "placeholder": "10.10.0.2/24",
+                  "required": true
+                },
+                {
+                  "type": "text",
+                  "key": "dns",
+                  "label": "$settings.vpn.wireguard.dns",
+                  "placeholder": "1.1.1.1, 9.9.9.9"
+                },
+                {
+                  "type": "text",
+                  "key": "peerPublicKey",
+                  "label": "$settings.vpn.wireguard.peerPublicKey",
+                  "required": true
+                },
+                {
+                  "type": "text",
+                  "key": "endpoint",
+                  "label": "$settings.vpn.wireguard.endpoint",
+                  "placeholder": "vpn.example.com:51820",
+                  "required": true
+                },
+                {
+                  "type": "text",
+                  "key": "allowedIps",
+                  "label": "$settings.vpn.wireguard.allowedIps",
+                  "info": "$settings.vpn.wireguard.allowedIpsInfo",
+                  "default": "0.0.0.0/0, ::/0",
+                  "required": true
+                }
+              ]
+            },
+            "secret": {
+              "submitLabel": "$settings.vpn.connect",
+              "controls": [
+                {
+                  "type": "password",
+                  "key": "password",
+                  "label": "",
+                  "placeholder": "$settings.network.password.label",
+                  "required": true
+                }
+              ]
+            }
+          },
+          "detailSections": [
+            {
+              "title": "$settings.network.details.general",
+              "controls": [
+                {
+                  "type": "toggle",
+                  "key": "connection.autoconnect",
+                  "label": "$settings.vpn.details.autoConnect"
+                },
+                {
+                  "type": "toggle",
+                  "key": "ipv4.never-default",
+                  "label": "$settings.vpn.useForAllTraffic",
+                  "info": "$settings.vpn.useForAllTrafficInfo"
+                }
+              ]
+            },
+            {
+              "title": "$settings.network.details.dns",
+              "advanced": true,
+              "controls": [
+                {
+                  "type": "list",
+                  "key": "ipv4.dns-data",
+                  "label": "$settings.network.details.dnsServers",
+                  "addLabel": "$settings.network.dns.addLabel"
+                }
+              ]
+            }
+          ],
+          "detailActions": [
+            {
+              "id": "forget",
+              "label": "$settings.vpn.details.forget",
+              "style": "destructive",
+              "confirm": {
+                "title": "$settings.vpn.forget.title",
+                "body": "$settings.vpn.forget.body",
+                "confirmLabel": "$settings.vpn.forget.button"
+              }
+            }
+          ],
+          "discardConfirm": {
+            "title": "$settings.network.details.discardTitle",
+            "body": "$settings.network.details.discardBody",
+            "confirmLabel": "$settings.network.details.discard"
+          }
+        }
+      ]
+    }
+  ]
+}

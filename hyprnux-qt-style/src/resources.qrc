@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/hyprnux">
+        <file>defaults.json</file>
+    </qresource>
+</RCC>

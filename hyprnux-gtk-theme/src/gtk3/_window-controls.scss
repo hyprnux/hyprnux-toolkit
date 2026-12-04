@@ -1,0 +1,84 @@
+// Family 13: window controls (CSD headerbars)
+//
+// hyprnux-ui's window controls: 16px circles in 27px cells; the hovered dot fills with
+// its chrome color (close / fullscreen) and shows a dark glyph, pressed darkens it 6%.
+// At rest the dots follow the chosen style through controls_idle (chrome_idle for
+// Dots, transparent for Handle). GTK3 has no group hover and no node for Handle's bar,
+// so Handle keeps half-visible dots, halfway between controls_idle and chrome_idle.
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `headerbar
+// button.titlebutton`, `windowcontrols`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Sizes are hyprnux-ui's (hyprnux-ui/src/tokens/sizing.rs, the single source):
+// `$dot` is chrome_dot, `$cell` chrome_cell. The glyph is half the dot: the 16px
+// symbolic icon draws its glyph in its middle 8px.
+//
+// GTK3 has no `windowcontrols` (GTK4). A title button is a `button.titlebutton` with a
+// symbolic icon: the dot is a radial gradient centered in the button and the icon is
+// transparent until hover. Close is the chrome close color, maximize the "fullscreen"
+// one. Two buttons only (Hyprland has no minimize): the generator writes the
+// decoration layout, close outermost
+// (`:maximize,close` on the right, `close,maximize:` on the left).
+
+@use 'hx' as *;
+@use 'tokens';
+
+$dot: 16px;
+$cell: 27px;
+$cell-padding: 5px;
+
+@mixin _dot($color) {
+  background-image: radial-gradient(farthest-side, #{$color} 94%, transparent);
+}
+
+button.titlebutton:not(.appmenu)#{hx-up(6)} {
+  // GTK3 paddings are whole px: the content is one px wider than the dot to make up
+  // the odd cell width.
+  min-width: $cell - 2 * $cell-padding;
+  min-height: $dot;
+  margin: 0;
+  padding: 2px $cell-padding;
+  border: none;
+  border-radius: 9999px;
+  -gtk-outline-radius: 9999px;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  color: transparent;
+  background-color: transparent;
+  background-size: $dot $dot;
+  background-repeat: no-repeat;
+  background-position: center;
+  @include _dot(hx-mix(controls_idle, hx(chrome_idle), 50%));
+
+  // The header bar boxes its title buttons with its own spacing (6px, a widget
+  // property CSS cannot set): the second button takes it back, so cells touch.
+  & + & {
+    margin-left: -6px;
+  }
+
+  // Hover fills the dot with its own color and reveals a dark glyph; pressed darkens 6%.
+  &.close:hover {
+    @include _dot(hx(chrome_close));
+  }
+  &.maximize:hover {
+    @include _dot(hx(chrome_fullscreen));
+  }
+  &.close:active {
+    @include _dot(hx-mix(chrome_close, black, 94%));
+  }
+  &.maximize:active {
+    @include _dot(hx-mix(chrome_fullscreen, black, 94%));
+  }
+  &:hover {
+    color: hx-shadow(0.9);
+    background-color: transparent;
+  }
+  &:active {
+    color: hx-shadow(0.9);
+    background-color: transparent;
+  }
+}

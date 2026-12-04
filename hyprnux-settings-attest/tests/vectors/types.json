@@ -1,0 +1,135 @@
+{
+  "documents": {
+    "attestation": {
+      "type": "org.hyprnux.settings.attestation/1",
+      "app": "com.example.netbox",
+      "pageId": "netbox",
+      "pageDigest": "3660315a9af3df255d8f19ab077e4797822b41488a0e2a04bc6af71213c23274",
+      "manifestSha256": "05b3abf2579a5eb66403cd78be557fd860633a1fe2103c7642030defe32c657f",
+      "class": "user",
+      "appVersion": "1.4.0-1",
+      "serial": 3,
+      "issued": "2026-10-15T09:00:00Z",
+      "expires": "2027-10-15T09:00:00Z",
+      "signer": {
+        "kind": "hyprnux"
+      },
+      "pipeline": {
+        "checks": "1.0.0",
+        "generation": 1,
+        "models": [
+          "model-a",
+          "model-b"
+        ],
+        "prompts": "eb7526362ee7678cb5650f67d90cfdb84485363ca148ff3993ded032560941fb"
+      }
+    },
+    "delegation": {
+      "type": "org.hyprnux.settings.delegation/1",
+      "serial": 1,
+      "publisher": {
+        "id": "com.example",
+        "name": "Example Networks"
+      },
+      "namespace": "com.example",
+      "key": {
+        "fingerprint": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        "primary": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+        "openpgp": "AAAA"
+      },
+      "classes": [
+        "readOnly",
+        "root",
+        "user"
+      ],
+      "writesWithin": [
+        "/etc/netbox",
+        "~/.config/hyprnux/netbox"
+      ],
+      "maxAttestationLifetimeDays": 90,
+      "issued": "2026-10-01T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z"
+    },
+    "revocations": {
+      "type": "org.hyprnux.settings.revocations/1",
+      "serial": 7,
+      "issued": "2026-10-20T00:00:00Z",
+      "expires": "2026-12-04T00:00:00Z",
+      "attestations": [
+        {
+          "digest": "f745a15153c4dacf0ea4bbf57265e73283941f8335939b33c693975315cf5916",
+          "reason": "superseded",
+          "note": "Replaced by serial 4."
+        }
+      ],
+      "pages": [],
+      "serialFloors": [
+        {
+          "app": "com.example.netbox",
+          "pageId": "netbox",
+          "below": 3,
+          "reason": "superseded"
+        }
+      ],
+      "delegations": [],
+      "keys": [
+        {
+          "fingerprint": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+          "reason": "key-compromise"
+        }
+      ],
+      "pipelines": [
+        {
+          "generation": 1,
+          "reason": "pipeline-defect"
+        }
+      ]
+    },
+    "page": {
+      "type": "org.hyprnux.settings.page/1",
+      "app": "com.example.netbox",
+      "pageId": "netbox",
+      "kind": "page",
+      "pagePath": "netbox.json",
+      "schemaVersion": 1,
+      "manifestSha256": "05b3abf2579a5eb66403cd78be557fd860633a1fe2103c7642030defe32c657f",
+      "catalogs": {},
+      "scripts": {},
+      "companions": {},
+      "providers": {},
+      "shortcutCatalogs": {},
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "file:~/.config/hyprnux/netbox/n.json",
+            "right": "own"
+          }
+        ],
+        "requires": [],
+        "writes": [
+          "~/.config/hyprnux/netbox/n.json"
+        ]
+      }
+    }
+  },
+  "readers": [
+    "attestation",
+    "delegation",
+    "revocations",
+    "page"
+  ],
+  "nearMisses": [
+    "org.hyprnux.settings.attestation/2",
+    "org.hyprnux.settings.attestation/1 ",
+    " org.hyprnux.settings.attestation/1",
+    "ORG.HYPRNUX.SETTINGS.ATTESTATION/1",
+    "org.hyprnux.settings.attestation",
+    "org.hyprnux.settings.attestation/01",
+    "org.hyprnux.settings.delegation/1x",
+    ""
+  ],
+  "_comment": "Every document is read by every reader: only its own accepts it (the exact type rule). Each near miss replaces a document's type and is refused as a type by every reader. A document without type, or whose type is not a string, is refused as a type too."
+}

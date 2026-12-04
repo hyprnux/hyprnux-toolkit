@@ -1,0 +1,91 @@
+{
+  "id": "time",
+  "name": "$settings.time.name",
+  "icon": "clock",
+  "category": "System",
+  "order": 106,
+  "condition": { "present": { "file": "/usr/lib/hyprnux/chrony/chrony.conf" } },
+  "sections": [
+    {
+      "id": "clock",
+      "title": "$settings.time.section.clock",
+      "elevated": true,
+      "store": "system-time",
+      "condition": { "key": "available", "eq": true },
+      "savedLabel": "$settings.time.saved",
+      "controls": [
+        {
+          "type": "toggle",
+          "key": "ntp",
+          "label": "$settings.time.automatic.label",
+          "info": "$settings.time.automatic.info",
+          "enabledWhen": { "key": "canNtp", "eq": true },
+          "disabledReason": "$settings.time.automatic.unavailable"
+        },
+        {
+          "type": "info",
+          "key": "synchronized",
+          "label": "$settings.time.synchronized.label",
+          "condition": { "key": "ntp", "eq": true },
+          "options": [
+            { "value": true, "label": "$settings.time.synchronized.yes" },
+            { "value": false, "label": "$settings.time.synchronized.no" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "servers",
+      "title": "$settings.time.section.servers",
+      "advanced": true,
+      "elevated": true,
+      "store": "time-servers",
+      "condition": { "key": "available", "eq": true },
+      "enabledWhen": { "key": "adminFile", "eq": false },
+      "disabledReason": "$settings.time.servers.setByAdmin",
+      "savedLabel": "$settings.time.saved",
+      "controls": [
+        {
+          "type": "segmented",
+          "key": "mode",
+          "label": "$settings.time.servers.label",
+          "info": "$settings.time.servers.info",
+          "options": [
+            { "label": "$settings.time.servers.hyprnux", "value": "default" },
+            { "label": "$settings.time.servers.custom", "value": "custom" }
+          ]
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$settings.time.servers.notAuthenticated",
+          "condition": { "key": "mode", "eq": "custom" }
+        },
+        {
+          "type": "list",
+          "key": "servers",
+          "label": "$settings.time.servers.list",
+          "info": "$settings.time.servers.listInfo",
+          "addLabel": "$settings.time.servers.add",
+          "condition": { "key": "mode", "eq": "custom" }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$settings.time.servers.invalid",
+          "values": { "server": "invalidServer" },
+          "condition": { "key": "invalidServer", "ne": null }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$settings.time.servers.tooMany",
+          "condition": { "key": "tooMany", "eq": true }
+        }
+      ]
+    }
+  ]
+}

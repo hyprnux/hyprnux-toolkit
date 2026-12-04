@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Writes docs/solid-scheme-vectors.json: shared vectors for the rule
+that lets a "Solid color" background pick the rendered light/dark scheme —
+`src/appearance.rs`'s `solid_color_scheme`/`BackgroundMode::scheme` and
+hyprnux-shell's Appearance.qml mirror.
+
+Written from the rule (float64), not from either implementation. Run from
+the root of this repository whenever a case is added:
+    python3 hyprnux-appearance/docs/solid-scheme-vectors.py \\
+        > hyprnux-appearance/docs/solid-scheme-vectors.json
+"""
+
+import json
+import math
+
+MIN_ALPHA = 0.5
+# Where white and black text tie on WCAG contrast: (1.05) / (L + 0.05) ==
+# (L + 0.05) / 0.05.
+CROSSOVER = math.sqrt(1.05 * 0.05) - 0.05
+# A color this close to the crossover could land on either side once the
+# implementations compute in float32; keep every vector clear of it.
+MARGIN = 1e-4
+
+
+def parse_hex(h):
+    """`Rgba::parse_hex`: optional leading '#', exactly six hex digits."""
+    h = h.lstrip("#")
+    if len(h) != 6:
+        return None
+    try:
+        return tuple(int(h[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
+    except ValueError:
+        return None
+
+
+def linearize(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def luminance(c):
+    return 0.2126 * linearize(c[0]) + 0.7152 * linearize(c[1]) + 0.0722 * linearize(c[2])
+
+
+def expected(theme, background):
+    requested_dark = theme == "dark"
+    if background.get("mode") != "custom":
+        return requested_dark, None
+    color = parse_hex(background.get("color", ""))
+    alpha = background.get("alpha", 1.0)
+    if color is None:
+        return requested_dark, None
+    lum = luminance(color)
+    if alpha < MIN_ALPHA:
+        return requested_dark, lum
+    assert abs(lum - CROSSOVER) > MARGIN, (background, lum)
+    return lum < CROSSOVER, lum
+
+
+def custom(color=None, alpha=None):
+    b = {"mode": "custom"}
+    if color is not None:
+        b["color"] = color
+    if alpha is not None:
+        b["alpha"] = alpha
+    return b
+
+
+CASES = [
+    ("light mode on opaque navy renders dark", "light", custom("#16213E", 1.0)),
+    ("dark mode on opaque navy stays dark", "dark", custom("#16213E", 1.0)),
+    ("dark mode on opaque cream renders light", "dark", custom("#F2EFE6", 1.0)),
+    ("light mode on opaque cream stays light", "light", custom("#F2EFE6", 1.0)),
+    ("alpha exactly 0.5 decides", "light", custom("#16213E", 0.5)),
+    ("alpha just under 0.5 keeps light", "light", custom("#16213E", 0.49)),
+    ("alpha just under 0.5 keeps dark", "dark", custom("#F2EFE6", 0.49)),
+    ("alpha 0 keeps the theme", "light", custom("#000000", 0.0)),
+    ("alpha absent means 1.0", "light", custom("#16213E")),
+    ("gray just above the crossover renders light", "dark", custom("#767676", 1.0)),
+    ("gray just below the crossover renders dark", "light", custom("#757575", 1.0)),
+    ("pure black renders dark", "light", custom("#000000", 1.0)),
+    ("pure white renders light", "dark", custom("#FFFFFF", 1.0)),
+    ("saturated blue is dark", "light", custom("#0000FF", 1.0)),
+    ("saturated yellow is light", "dark", custom("#FFFF00", 1.0)),
+    ("lowercase hex parses", "light", custom("#16213e", 1.0)),
+    ("hex without '#' parses", "light", custom("16213E", 1.0)),
+    ("color absent keeps light", "light", custom(alpha=1.0)),
+    ("color absent keeps dark", "dark", custom(alpha=1.0)),
+    ("empty color keeps the theme", "light", custom("", 1.0)),
+    ("unparsable color keeps the theme", "dark", custom("not-a-color", 1.0)),
+    ("short #rgb is not accepted", "light", custom("#123", 1.0)),
+    ("8-digit #rrggbbaa is not accepted", "light", custom("#16213EFF", 1.0)),
+    ("frosted preset keeps light", "light", {"mode": "liquidPreset", "preset": "frosted"}),
+    ("transparent preset keeps dark", "dark", {"mode": "liquidPreset", "preset": "transparent"}),
+]
+
+
+def main():
+    vectors = []
+    for name, theme, background in CASES:
+        dark, lum = expected(theme, background)
+        v = {
+            "name": name,
+            "theme": theme,
+            "background": background,
+            "expected": "dark" if dark else "light",
+        }
+        if lum is not None:
+            v["luminance"] = round(lum, 6)
+        vectors.append(v)
+    out = {
+        "description": (
+            "The light/dark scheme an app renders in, from the requested "
+            "scheme (`theme`, already resolved to light or dark) and "
+            "appearance.json's `background`. A `custom` background with a parsable "
+            "`color` and `alpha` >= minAlpha (absent alpha = 1.0) renders dark when "
+            "the color's WCAG relative luminance (0.04045 linearization threshold) "
+            "is below crossoverLuminance, light otherwise; anything else keeps "
+            "`theme`. Colors parse as an optional '#' plus exactly six hex digits. "
+            "Generated by docs/solid-scheme-vectors.py in float64; `luminance` is "
+            "informational, every vector sits more than 1e-4 from the crossover."
+        ),
+        "minAlpha": MIN_ALPHA,
+        "crossoverLuminance": round(CROSSOVER, 6),
+        "vectors": vectors,
+    }
+    print(json.dumps(out, indent=2))
+
+
+if __name__ == "__main__":
+    main()

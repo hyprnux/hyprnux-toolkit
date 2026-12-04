@@ -1,0 +1,102 @@
+// Family 10: scrollbars
+//
+// No arrows, no track, 6px pill thumb in a 10px lane: border_subtle at rest,
+// border_emphasis on hover and drag, never widening (hyprnux-ui).
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `scrollbar`,
+// `scrollbar slider`, `undershoot`, `overshoot`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Overlay or not is the user's `gtk-overlay-scrolling` setting: both are styled. The
+// slider is a transparent 2px border around the visible thumb, so the thumb is the
+// padding box and the lane 10px.
+
+@use 'hx' as *;
+@use 'tokens';
+
+$_pill: 9999px;
+
+scrollbar {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+
+  trough {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+  }
+
+  slider {
+    min-width: 6px;
+    min-height: 6px;
+    margin: 0;
+    border: 2px solid transparent;
+    border-radius: $_pill;
+    background-clip: padding-box;
+    background-color: hx(border_subtle);
+    background-image: none;
+
+    &:hover,
+    &:hover:active,
+    &:active {
+      background-color: hx(border_emphasis);
+    }
+    &:disabled {
+      background-color: transparent;
+    }
+  }
+
+  // Vertical: the thumb is as wide as `min-width`; horizontal: as tall as `min-height`.
+  &.vertical slider {
+    min-width: 6px;
+    min-height: 40px;
+  }
+  &.horizontal slider {
+    min-width: 40px;
+    min-height: 6px;
+  }
+
+  &.fine-tune slider,
+  &.fine-tune slider:hover,
+  &.fine-tune slider:active {
+    background-color: hx-alpha(accent, 0.6);
+  }
+
+  // Overlay indicator (idle): a thin line, no outline. On hover or drag it becomes the
+  // regular slider above.
+  &.overlay-indicator:not(.dragging):not(.hovering) {
+    background-color: transparent;
+    opacity: 0.6;
+
+    slider {
+      min-width: 3px;
+      min-height: 3px;
+      margin: 0;
+      border: 1px solid transparent;
+      border-radius: $_pill;
+      background-clip: padding-box;
+      background-color: hx(border_subtle);
+    }
+    &.horizontal slider {
+      min-width: 40px;
+      margin: 0 2px;
+    }
+    &.vertical slider {
+      min-height: 40px;
+      margin: 2px 0;
+    }
+    button {
+      background-color: hx(border_subtle);
+      border: 1px solid transparent;
+      background-clip: padding-box;
+    }
+  }
+
+  &.overlay-indicator.dragging,
+  &.overlay-indicator.hovering {
+    opacity: 1;
+  }
+}

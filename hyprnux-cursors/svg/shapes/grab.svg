@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+<defs>
+<filter id="sh" x="-30%" y="-30%" width="170%" height="170%" color-interpolation-filters="sRGB">
+<feGaussianBlur in="SourceAlpha" stdDeviation="0.75"/><feOffset dx="0.25" dy="0.85" result="b"/>
+<feFlood flood-color="#000" flood-opacity="0.34"/><feComposite in2="b" operator="in"/>
+<feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<linearGradient id="g-dark" x1=".5" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#0088cc"/><stop offset="1" stop-color="#00b8a0"/></linearGradient><linearGradient id="g-light" x1=".5" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#00a8f4"/><stop offset="1" stop-color="#00e5d0"/></linearGradient><clipPath id="drop-clip"><path d="M256 24C256 24 84 240 84 328 84 424 160 486 256 486 352 486 428 424 428 328 428 240 256 24 256 24Z"/></clipPath><mask id="river" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512"><rect width="512" height="512" fill="#fff"/><path d="M247 24C338 139 241 237 220 337 259 237 356 139 265 24Z" fill="#000"/></mask></defs>
+<g filter="url(#sh)">
+<g transform="translate(2.72 1.44) scale(0.04) rotate(2 256 462)"><path d="M256 24C392 196 108 330 256 486 352 486 428 424 428 328 428 240 256 24 256 24Z" fill="#F5F5FA" stroke="#F5F5FA" stroke-width="57.5" stroke-linejoin="round"/><path d="M256 24C392 196 108 330 256 486 352 486 428 424 428 328 428 240 256 24 256 24Z" fill="url(#g-light)"/></g>
+<g transform="translate(2.72 1.44) scale(0.04) rotate(-26 256 462)"><path d="M256 24C256 24 84 240 84 328 84 424 160 486 256 486 108 330 392 196 256 24Z" fill="#F5F5FA" stroke="#F5F5FA" stroke-width="57.5" stroke-linejoin="round"/><path d="M256 24C256 24 84 240 84 328 84 424 160 486 256 486 108 330 392 196 256 24Z" fill="url(#g-dark)"/></g>
+</g>
+</svg>

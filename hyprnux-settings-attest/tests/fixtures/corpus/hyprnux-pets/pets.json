@@ -1,0 +1,345 @@
+{
+  "id": "pets",
+  "name": "$pets.name",
+  "icon": "paw-print",
+  "category": "Personalization",
+  "order": 16,
+  "configPath": null,
+  "sections": [
+    {
+      "title": "$pets.sections.pet",
+      "controls": [
+        {
+          "type": "toggle",
+          "key": "pets.enabled",
+          "label": "$pets.enabled.label",
+          "info": "$pets.enabled.info"
+        }
+      ]
+    },
+    {
+      "title": "$pets.sections.options",
+      "enabledWhen": {
+        "key": "pets.enabled",
+        "eq": true
+      },
+      "disabledReason": "$pets.enabled.disabledReason",
+      "controls": [
+        {
+          "type": "slider",
+          "key": "pets.scale",
+          "label": "$pets.scale.label",
+          "min": 0.25,
+          "max": 6,
+          "step": 0.25,
+          "suffix": "$pets.times"
+        },
+        {
+          "type": "slider",
+          "key": "pets.speed",
+          "label": "$pets.speed.label",
+          "min": 0.25,
+          "max": 3,
+          "step": 0.25,
+          "suffix": "$pets.times"
+        },
+        {
+          "type": "slider",
+          "key": "pets.pointerAttraction",
+          "label": "$pets.pointerAttraction.label",
+          "min": -100,
+          "max": 100,
+          "step": 5,
+          "labels": ["$pets.pointerAttraction.labels.flees", "$pets.pointerAttraction.labels.follows"]
+        },
+        {
+          "type": "toggle",
+          "key": "pets.observeActivity",
+          "label": "$pets.observeActivity.label",
+          "info": "$pets.observeActivity.info"
+        },
+        {
+          "type": "toggle",
+          "key": "pets.hideWhileSharing",
+          "label": "$pets.hideWhileSharing.label",
+          "info": "$pets.hideWhileSharing.info"
+        },
+        {
+          "type": "slider",
+          "key": "pets.opacity",
+          "label": "$pets.opacity.label",
+          "min": 0.1,
+          "max": 1,
+          "step": 0.05,
+          "format": "percent"
+        },
+        {
+          "type": "slider",
+          "key": "pets.discretion",
+          "label": "$pets.discretion.label",
+          "info": "$pets.discretion.info",
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "format": "percent"
+        },
+        {
+          "type": "slider",
+          "key": "pets.brightness",
+          "advanced": true,
+          "label": "$pets.brightness.label",
+          "info": "$pets.looks.info",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "format": "percent"
+        },
+        {
+          "type": "slider",
+          "key": "pets.contrast",
+          "advanced": true,
+          "label": "$pets.contrast.label",
+          "info": "$pets.looks.info",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "format": "percent"
+        },
+        {
+          "type": "slider",
+          "key": "pets.saturation",
+          "advanced": true,
+          "label": "$pets.saturation.label",
+          "info": "$pets.looks.info",
+          "min": -1,
+          "max": 1,
+          "step": 0.05,
+          "format": "percent"
+        }
+      ]
+    },
+    {
+      "title": "$pets.sections.moves",
+      "enabledWhen": {
+        "key": "pets.enabled",
+        "eq": true
+      },
+      "disabledReason": "$pets.enabled.disabledReason",
+      "controls": [
+        {
+          "type": "toggle",
+          "key": "pets.canClimb",
+          "label": "$pets.canClimb.label",
+          "info": "$pets.canClimb.info"
+        },
+        {
+          "type": "toggle",
+          "key": "pets.canWalkUpsideDown",
+          "label": "$pets.canWalkUpsideDown.label",
+          "enabledWhen": {
+            "key": "pets.canClimb",
+            "eq": true
+          },
+          "disabledReason": "$pets.canClimb.disabledReason"
+        },
+        {
+          "type": "toggle",
+          "key": "pets.useWindows",
+          "label": "$pets.useWindows.label",
+          "info": "$pets.useWindows.info",
+          "enabledWhen": {
+            "key": "pets.canClimb",
+            "eq": true
+          },
+          "disabledReason": "$pets.canClimb.disabledReason"
+        },
+        {
+          "type": "slider",
+          "key": "pets.fallLow",
+          "advanced": true,
+          "label": "$pets.fallLow.label",
+          "info": "$pets.fallLow.info",
+          "min": 0.25,
+          "max": 10,
+          "step": 0.25,
+          "suffix": "$pets.times"
+        },
+        {
+          "type": "slider",
+          "key": "pets.fallHigh",
+          "advanced": true,
+          "label": "$pets.fallHigh.label",
+          "info": "$pets.fallHigh.info",
+          "min": 0.25,
+          "max": 20,
+          "step": 0.25,
+          "suffix": "$pets.times"
+        }
+      ]
+    },
+    {
+      "title": "$pets.sections.screens",
+      "advanced": true,
+      "enabledWhen": {
+        "key": "pets.enabled",
+        "eq": true
+      },
+      "disabledReason": "$pets.enabled.disabledReason",
+      "controls": [
+        {
+          "type": "segmented",
+          "key": "pets.screensMode",
+          "label": "$pets.screensMode.label",
+          "options": [
+            {
+              "label": "$pets.screensMode.options.deny",
+              "value": "deny"
+            },
+            {
+              "label": "$pets.screensMode.options.allow",
+              "value": "allow"
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "key": "pets.screens",
+          "label": "$pets.screens.label",
+          "info": "$pets.screens.info",
+          "addLabel": "$pets.screens.add",
+          "itemRules": {
+            "refuseEmpty": true
+          }
+        }
+      ]
+    },
+    {
+      "title": "$pets.sections.network",
+      "enabledWhen": {
+        "key": "pets.enabled",
+        "eq": true
+      },
+      "disabledReason": "$pets.enabled.disabledReason",
+      "controls": [
+        {
+          "type": "toggle",
+          "key": "pets.visits.enabled",
+          "label": "$pets.visits.enabled.label"
+        },
+        {
+          "type": "info",
+          "label": "",
+          "source": "avahi",
+          "value": "$pets.visits.discovery.name",
+          "values": {
+            "hostname": "hostname"
+          },
+          "condition": {
+            "all": [
+              {
+                "source": "avahi",
+                "key": "running",
+                "eq": true
+              },
+              {
+                "source": "avahi",
+                "key": "hostname",
+                "ne": null
+              }
+            ]
+          }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$pets.visits.discovery.missing",
+          "condition": {
+            "all": [
+              {
+                "key": "pets.visits.enabled",
+                "eq": true
+              },
+              {
+                "source": "avahi",
+                "key": "installed",
+                "eq": false
+              }
+            ]
+          }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$pets.visits.discovery.off",
+          "condition": {
+            "all": [
+              {
+                "key": "pets.visits.enabled",
+                "eq": true
+              },
+              {
+                "source": "avahi",
+                "key": "installed",
+                "eq": true
+              },
+              {
+                "source": "avahi",
+                "key": "on",
+                "eq": false
+              }
+            ]
+          }
+        },
+        {
+          "type": "action",
+          "source": "avahi",
+          "id": "turnOn",
+          "label": "$pets.visits.discovery.turnOn",
+          "busyLabel": "$pets.visits.discovery.turningOn",
+          "elevated": true,
+          "condition": {
+            "all": [
+              {
+                "key": "pets.visits.enabled",
+                "eq": true
+              },
+              {
+                "source": "avahi",
+                "key": "installed",
+                "eq": true
+              },
+              {
+                "source": "avahi",
+                "key": "on",
+                "eq": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "title": "$pets.sections.reset",
+      "enabledWhen": {
+        "key": "pets.enabled",
+        "eq": true
+      },
+      "disabledReason": "$pets.enabled.disabledReason",
+      "controls": [
+        {
+          "type": "action",
+          "source": "petActions",
+          "id": "reset",
+          "label": "$pets.reset.label",
+          "confirm": {
+            "title": "$pets.reset.confirmTitle",
+            "body": "$pets.reset.confirmBody",
+            "confirmLabel": "$pets.reset.confirmLabel"
+          }
+        }
+      ]
+    }
+  ]
+}

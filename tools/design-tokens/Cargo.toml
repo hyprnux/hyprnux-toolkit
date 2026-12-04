@@ -1,0 +1,31 @@
+[package]
+name = "hyprnux-shell-design-tokens"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Exports hyprnux-ui's design tokens to hyprnux-shell's token file (config/design-tokens.json)"
+
+[[bin]]
+name = "design-tokens"
+path = "src/main.rs"
+
+[dependencies]
+# Path dep on the design-system crate — see the module doc in src/main.rs
+# for why this reads hyprnux-ui's *public* theme API only. This is a
+# dev-time-only tool: the shell package itself has no dependency on
+# hyprnux-ui (it is not necessarily shipped alongside it).
+hyprnux-ui = { path = "../../hyprnux-ui" }
+# Same feature set as hyprnux-ui's own Cargo.toml — Cargo unifies the two
+# into one resolved `iced` in this crate's dependency graph regardless, so
+# matching them avoids any "feature gated a type I needed" surprise.
+iced = { version = "0.14", features = ["advanced", "canvas", "svg", "wayland", "wgpu"] }
+serde_json = "1"
+
+# Keep in sync with hyprnux-ui's own `[patch.crates-io]` (see that
+# workspace's Cargo.toml and vendor/iced_wgpu-0.14.0/PATCH.md): a
+# `[patch.crates-io]` only applies to the workspace root it's declared in,
+# and this crate depends on `iced`/`hyprnux-ui` directly rather than as a
+# member of hyprnux-ui's own workspace, so it needs its own copy of this
+# block to actually build against the patched renderer.
+[patch.crates-io]
+iced_wgpu = { path = "../../hyprnux-ui/vendor/iced_wgpu-0.14.0" }

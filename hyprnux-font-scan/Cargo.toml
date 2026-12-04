@@ -1,0 +1,10 @@
+[package]
+name = "hyprnux-font-scan"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "Source scanner behind the Hyprnux apps' font guard tests (dev-dependency only, never shipped)"
+publish = false
+
+[dependencies]

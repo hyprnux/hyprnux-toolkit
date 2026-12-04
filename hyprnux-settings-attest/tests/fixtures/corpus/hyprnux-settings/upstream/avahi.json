@@ -1,0 +1,157 @@
+{
+  "id": "local-discovery",
+  "name": "$settings.localDiscovery.name",
+  "icon": "broadcast",
+  "category": "System",
+  "order": 123,
+  "group": "$settings.network.group",
+  "groupIcon": "wifi-high",
+  "condition": { "present": { "file": "/usr/lib/systemd/system/avahi-daemon.service" } },
+  "sections": [
+    {
+      "id": "discovery",
+      "title": "$settings.localDiscovery.section.discovery",
+      "controls": [
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$settings.localDiscovery.unavailable",
+          "condition": { "source": "avahi", "key": "available", "eq": false }
+        },
+        {
+          "type": "toggle",
+          "source": "avahi",
+          "key": "on",
+          "label": "$settings.localDiscovery.on.label",
+          "info": "$settings.localDiscovery.on.info",
+          "condition": { "source": "avahi", "key": "installed", "eq": true }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "source": "avahi",
+          "value": "$settings.localDiscovery.on.cuts",
+          "values": { "hostname": "hostname" },
+          "condition": {
+            "all": [
+              { "source": "avahi", "key": "installed", "eq": true },
+              { "source": "avahi", "key": "hostname", "ne": null }
+            ]
+          }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.localDiscovery.on.cutsNoName",
+          "condition": {
+            "all": [
+              { "source": "avahi", "key": "installed", "eq": true },
+              { "source": "avahi", "key": "hostname", "eq": null }
+            ]
+          }
+        },
+        {
+          "type": "info",
+          "source": "avahi",
+          "key": "running",
+          "label": "$settings.localDiscovery.running.label",
+          "condition": { "source": "avahi", "key": "installed", "eq": true },
+          "options": [
+            { "value": true, "label": "$settings.localDiscovery.running.yes" },
+            { "value": false, "label": "$settings.localDiscovery.running.no" }
+          ]
+        },
+        {
+          "type": "toggle",
+          "source": "avahi",
+          "key": "startsAtBoot",
+          "label": "$settings.localDiscovery.startsAtBoot.label",
+          "info": "$settings.localDiscovery.startsAtBoot.info",
+          "advanced": true,
+          "condition": { "source": "avahi", "key": "installed", "eq": true }
+        },
+        {
+          "type": "text",
+          "source": "avahi",
+          "key": "hostName",
+          "label": "$settings.localDiscovery.hostName.label",
+          "info": "$settings.localDiscovery.hostName.info",
+          "placeholder": "$settings.localDiscovery.hostName.placeholder",
+          "advanced": true,
+          "condition": {
+            "all": [
+              { "source": "avahi", "key": "installed", "eq": true },
+              { "source": "avahi", "key": "hostName", "ne": null }
+            ]
+          }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$settings.localDiscovery.hostName.invalid",
+          "advanced": true,
+          "condition": { "source": "avahi", "key": "hostNameValid", "eq": false }
+        },
+        {
+          "type": "action",
+          "source": "avahi",
+          "id": "applyHostName",
+          "label": "$settings.localDiscovery.hostName.apply",
+          "busyLabel": "$settings.localDiscovery.hostName.applying",
+          "elevated": true,
+          "advanced": true,
+          "condition": {
+            "all": [
+              { "source": "avahi", "key": "installed", "eq": true },
+              { "source": "avahi", "key": "hostName", "ne": null }
+            ]
+          },
+          "enabledWhen": {
+            "all": [
+              { "source": "avahi", "key": "hostNameChanged", "eq": true },
+              { "source": "avahi", "key": "hostNameValid", "eq": true }
+            ]
+          }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "source": "avahi",
+          "value": "$settings.localDiscovery.opens",
+          "values": { "hostname": "hostname" },
+          "condition": {
+            "all": [
+              { "source": "avahi", "key": "installed", "eq": true },
+              { "source": "avahi", "key": "hostname", "ne": null }
+            ]
+          }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "value": "$settings.localDiscovery.opensNoName",
+          "condition": {
+            "all": [
+              { "source": "avahi", "key": "installed", "eq": true },
+              { "source": "avahi", "key": "hostname", "eq": null }
+            ]
+          }
+        },
+        {
+          "type": "info",
+          "label": "",
+          "variant": "warning",
+          "value": "$settings.localDiscovery.offCuts",
+          "condition": {
+            "all": [
+              { "source": "avahi", "key": "installed", "eq": true },
+              { "source": "avahi", "key": "on", "eq": false }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

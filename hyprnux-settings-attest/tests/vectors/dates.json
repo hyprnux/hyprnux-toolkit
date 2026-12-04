@@ -1,0 +1,352 @@
+{
+  "attestations": [
+    {
+      "name": "in date",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "current"
+    },
+    {
+      "name": "one second before expires",
+      "now": "2027-10-14T23:59:59Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "current"
+    },
+    {
+      "name": "at expires",
+      "now": "2027-10-15T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "expired"
+    },
+    {
+      "name": "issued within the clock skew",
+      "now": "2026-10-15T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:05:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "current"
+    },
+    {
+      "name": "issued past the clock skew",
+      "now": "2026-10-15T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:05:01Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "date-future"
+    },
+    {
+      "name": "exactly 365 days",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "current"
+    },
+    {
+      "name": "365 days and one second",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:01Z",
+      "signer": "hyprnux",
+      "expect": "lifetime"
+    },
+    {
+      "name": "365 days over a leap day",
+      "now": "2027-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2027-10-15T00:00:00Z",
+      "expires": "2028-10-14T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "current"
+    },
+    {
+      "name": "366 days over a leap day",
+      "now": "2027-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2027-10-15T00:00:00Z",
+      "expires": "2028-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "lifetime"
+    },
+    {
+      "name": "expires equal to issued",
+      "now": "2026-10-15T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "lifetime"
+    },
+    {
+      "name": "expires before issued",
+      "now": "2026-10-15T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-10-14T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "lifetime"
+    },
+    {
+      "name": "an expired one that breaks a lifetime rule is invalid",
+      "now": "2028-01-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-16T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "lifetime"
+    },
+    {
+      "name": "root with rootExpires",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "root",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "rootExpires": "2027-01-13T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "current"
+    },
+    {
+      "name": "system with rootExpires",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "system",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "rootExpires": "2027-01-13T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "current"
+    },
+    {
+      "name": "rootExpires passed: still current here, the outcome pauses root items",
+      "now": "2027-02-01T00:00:00Z",
+      "class": "root",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "rootExpires": "2027-01-13T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "current"
+    },
+    {
+      "name": "rootExpires 90 days and one second",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "root",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "rootExpires": "2027-01-13T00:00:01Z",
+      "signer": "hyprnux",
+      "expect": "lifetime"
+    },
+    {
+      "name": "rootExpires after expires",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "root",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-12-01T00:00:00Z",
+      "rootExpires": "2026-12-02T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "lifetime"
+    },
+    {
+      "name": "rootExpires equal to expires",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "root",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-12-01T00:00:00Z",
+      "rootExpires": "2026-12-01T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "current"
+    },
+    {
+      "name": "root without rootExpires",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "root",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "lifetime"
+    },
+    {
+      "name": "user with rootExpires",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "rootExpires": "2027-01-13T00:00:00Z",
+      "signer": "hyprnux",
+      "expect": "lifetime"
+    },
+    {
+      "name": "a Hyprnux attestation without its pipeline",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2027-10-15T00:00:00Z",
+      "signer": "hyprnux",
+      "pipeline": false,
+      "expect": "malformed"
+    },
+    {
+      "name": "a delegated attestation with a pipeline",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z",
+      "signer": "delegated",
+      "pipeline": true,
+      "certificate": {
+        "issued": "2026-10-01T00:00:00Z",
+        "expires": "2026-12-30T00:00:00Z",
+        "maxDays": 90
+      },
+      "expect": "malformed"
+    },
+    {
+      "name": "delegated, within its certificate",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "root",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z",
+      "rootExpires": "2026-12-30T00:00:00Z",
+      "signer": "delegated",
+      "certificate": {
+        "issued": "2026-10-01T00:00:00Z",
+        "expires": "2026-12-30T00:00:00Z",
+        "maxDays": 90
+      },
+      "expect": "current"
+    },
+    {
+      "name": "delegated, issued with its certificate",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-01T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z",
+      "signer": "delegated",
+      "certificate": {
+        "issued": "2026-10-01T00:00:00Z",
+        "expires": "2026-12-30T00:00:00Z",
+        "maxDays": 90
+      },
+      "expect": "current"
+    },
+    {
+      "name": "delegated, issued before its certificate",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-09-30T23:59:59Z",
+      "expires": "2026-12-01T00:00:00Z",
+      "signer": "delegated",
+      "certificate": {
+        "issued": "2026-10-01T00:00:00Z",
+        "expires": "2026-12-30T00:00:00Z",
+        "maxDays": 90
+      },
+      "expect": "lifetime"
+    },
+    {
+      "name": "delegated, expiring after its certificate",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-12-30T00:00:01Z",
+      "signer": "delegated",
+      "certificate": {
+        "issued": "2026-10-01T00:00:00Z",
+        "expires": "2026-12-30T00:00:00Z",
+        "maxDays": 90
+      },
+      "expect": "lifetime"
+    },
+    {
+      "name": "delegated, longer than maxAttestationLifetimeDays",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-12-14T00:00:01Z",
+      "signer": "delegated",
+      "certificate": {
+        "issued": "2026-10-01T00:00:00Z",
+        "expires": "2026-12-30T00:00:00Z",
+        "maxDays": 60
+      },
+      "expect": "lifetime"
+    },
+    {
+      "name": "delegated, exactly maxAttestationLifetimeDays",
+      "now": "2026-11-01T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-12-14T00:00:00Z",
+      "signer": "delegated",
+      "certificate": {
+        "issued": "2026-10-01T00:00:00Z",
+        "expires": "2026-12-30T00:00:00Z",
+        "maxDays": 60
+      },
+      "expect": "current"
+    },
+    {
+      "name": "delegated, issued in the future",
+      "now": "2026-10-10T00:00:00Z",
+      "class": "user",
+      "issued": "2026-10-15T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z",
+      "signer": "delegated",
+      "certificate": {
+        "issued": "2026-10-01T00:00:00Z",
+        "expires": "2026-12-30T00:00:00Z",
+        "maxDays": 90
+      },
+      "expect": "date-future"
+    }
+  ],
+  "certificates": [
+    {
+      "name": "in date",
+      "now": "2026-11-01T00:00:00Z",
+      "issued": "2026-10-01T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z",
+      "expect": "ok"
+    },
+    {
+      "name": "issued within the clock skew",
+      "now": "2026-09-30T23:55:00Z",
+      "issued": "2026-10-01T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z",
+      "expect": "ok"
+    },
+    {
+      "name": "issued past the clock skew",
+      "now": "2026-09-30T23:54:59Z",
+      "issued": "2026-10-01T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z",
+      "expect": "date-future"
+    },
+    {
+      "name": "at expires",
+      "now": "2026-12-30T00:00:00Z",
+      "issued": "2026-10-01T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z",
+      "expect": "delegation-expired"
+    },
+    {
+      "name": "one second before expires",
+      "now": "2026-12-29T23:59:59Z",
+      "issued": "2026-10-01T00:00:00Z",
+      "expires": "2026-12-30T00:00:00Z",
+      "expect": "ok"
+    }
+  ]
+}

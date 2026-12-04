@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+<defs>
+<filter id="sh" x="-30%" y="-30%" width="170%" height="170%" color-interpolation-filters="sRGB">
+<feGaussianBlur in="SourceAlpha" stdDeviation="0.75"/><feOffset dx="0.25" dy="0.85" result="b"/>
+<feFlood flood-color="#000" flood-opacity="0.34"/><feComposite in2="b" operator="in"/>
+<feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<g filter="url(#sh)">
+<path d="M12 6.2V17.8" fill="none" stroke="#F5F5FA" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round" transform="rotate(90 12 12)"/>
+<path d="M12 8.6C11.41 7.28 11.39 7.55 10.09 5.3A2.2 2.2 0 1 1 13.91 5.3C12.61 7.55 12.59 7.28 12 8.6Z" fill="#F5F5FA" stroke="#F5F5FA" stroke-width="2.3" stroke-linejoin="round" transform="rotate(90 12 12)"/>
+<path d="M12 15.4C12.59 16.72 12.61 16.45 13.91 18.7A2.2 2.2 0 1 1 10.09 18.7C11.39 16.45 11.41 16.72 12 15.4Z" fill="#F5F5FA" stroke="#F5F5FA" stroke-width="2.3" stroke-linejoin="round" transform="rotate(90 12 12)"/>
+<path d="M12 6.2V17.8" fill="none" stroke="#141424" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" transform="rotate(90 12 12)"/>
+<path d="M12 8.6C11.41 7.28 11.39 7.55 10.09 5.3A2.2 2.2 0 1 1 13.91 5.3C12.61 7.55 12.59 7.28 12 8.6Z" fill="#141424" transform="rotate(90 12 12)"/>
+<path d="M12 15.4C12.59 16.72 12.61 16.45 13.91 18.7A2.2 2.2 0 1 1 10.09 18.7C11.39 16.45 11.41 16.72 12 15.4Z" fill="#141424" transform="rotate(90 12 12)"/>
+</g>
+</svg>

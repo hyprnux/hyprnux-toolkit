@@ -1,0 +1,54 @@
+{
+  "_comment": "Executable spec for glass::LayerDefaults::from_glass_json, run by glass::layer_defaults::tests::layer_defaults_vectors_match_expected. Written by hand from the rule in that module's doc.",
+  "_shape": "Each vector's `glass` is the appearance.json \"glass\" section. `set` is what the section sets (null: unset); `effective` is the value in effect, the set one or the hyprglass default (mask_threshold 0.001, mask_feather 0.0).",
+  "vectors": [
+    {
+      "name": "no layerDefaults section: the plugin's defaults",
+      "glass": { "preset": "hyprnux" },
+      "set": { "mask_threshold": null, "mask_feather": null },
+      "effective": { "mask_threshold": 0.001, "mask_feather": 0.0 }
+    },
+    {
+      "name": "both set",
+      "glass": { "layerDefaults": { "mask_threshold": 0.05, "mask_feather": 0.2 } },
+      "set": { "mask_threshold": 0.05, "mask_feather": 0.2 },
+      "effective": { "mask_threshold": 0.05, "mask_feather": 0.2 }
+    },
+    {
+      "name": "only the feather set",
+      "glass": { "layerDefaults": { "mask_feather": 0.1 } },
+      "set": { "mask_threshold": null, "mask_feather": 0.1 },
+      "effective": { "mask_threshold": 0.001, "mask_feather": 0.1 }
+    },
+    {
+      "name": "the ends of the range are kept",
+      "glass": { "layerDefaults": { "mask_threshold": 0, "mask_feather": 1 } },
+      "set": { "mask_threshold": 0.0, "mask_feather": 1.0 },
+      "effective": { "mask_threshold": 0.0, "mask_feather": 1.0 }
+    },
+    {
+      "name": "null tombstones read as unset",
+      "glass": { "layerDefaults": { "mask_threshold": null, "mask_feather": null } },
+      "set": { "mask_threshold": null, "mask_feather": null },
+      "effective": { "mask_threshold": 0.001, "mask_feather": 0.0 }
+    },
+    {
+      "name": "out of range is ignored",
+      "glass": { "layerDefaults": { "mask_threshold": 1.5, "mask_feather": -0.1 } },
+      "set": { "mask_threshold": null, "mask_feather": null },
+      "effective": { "mask_threshold": 0.001, "mask_feather": 0.0 }
+    },
+    {
+      "name": "a wrong type is ignored, the other value kept",
+      "glass": { "layerDefaults": { "mask_threshold": "0.05", "mask_feather": 0.3 } },
+      "set": { "mask_threshold": null, "mask_feather": 0.3 },
+      "effective": { "mask_threshold": 0.001, "mask_feather": 0.3 }
+    },
+    {
+      "name": "a section that is not an object is ignored",
+      "glass": { "layerDefaults": 0.05 },
+      "set": { "mask_threshold": null, "mask_feather": null },
+      "effective": { "mask_threshold": 0.001, "mask_feather": 0.0 }
+    }
+  ]
+}

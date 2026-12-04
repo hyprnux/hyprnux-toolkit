@@ -1,0 +1,10 @@
+{
+  "appearance": {
+    "background": {
+      "mode": "custom",
+      "color": "#2A3F5F",
+      "alpha": 0.9
+    }
+  },
+  "palette": null
+}

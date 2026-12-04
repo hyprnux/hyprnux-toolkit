@@ -1,0 +1,185 @@
+// Family 9: list, tree and sidebar selection
+//
+// An accent_container pill (accent at 18% alpha) with primary text instead of a solid
+// accent bar; hover uses the same pill shape with the hover overlay. This is hyprnux-ui's
+// nav item (`hyprnux-ui/src/components/layout/nav.rs`, `nav_button_style` and
+// `nav_text_color`): fill = accent at 18%, radius = `radii_for(Regular)` = medium,
+// text = text_primary when active, hover_overlay / pressed_overlay otherwise. So
+// sidebar rows and list rows take the medium radius, inset 6px; tree and icon views
+// keep a full-row fill (see below).
+//
+// Generic selectors only, no per-app rules. Selectors to start from: `row:selected`,
+// `treeview.view:selected`, `iconview:selected`, `.navigation-sidebar row:selected`,
+// `list row`.
+// Use `hx()`, `hx-alpha()` and `hx-mix()` for colors (never literals), and
+// `tokens.$radius-*` for corner radii. Upstream's variables stay available through
+// `@use 'modules' as *;` when a rule must build on adw-gtk3's own values.
+//
+// Two kinds of selectable things. List rows (`row`) are widgets: they take a margin, so
+// the pill is inset. Tree and icon views paint their rows themselves, edge to edge: the
+// fill has the radius but cannot be inset by the row (GTK3 has no padding for a treeview
+// row; a sidebar tree gets its inset from the padding of its scroller, see `_default-apps`).
+
+@use 'hx' as *;
+@use 'tokens';
+
+// Nav items (rows, sidebars): radius medium. Data items (tree rows, icons): radius small.
+$_m: tokens.$radius-medium;
+$_s: tokens.$radius-small;
+// List rows: hyprnux-ui's medium minus the 4px row inset.
+$_row: tokens.$radius-medium - 4px;
+
+// --- Tree and icon views -------------------------------------------------------------------
+// Selected: an accent container with primary text (upstream: 25% accent, square in trees).
+.view:selected,
+.view:selected:focus,
+.view:selected:backdrop,
+iconview:selected,
+iconview:selected:focus,
+treeview.view:selected,
+treeview.view:selected:focus,
+treeview.view:selected:backdrop,
+flowboxchild:selected {
+  color: hx(text_primary);
+  background-color: hx(accent_container);
+  background-image: none;
+  border-radius: $_s;
+  -gtk-outline-radius: $_s;
+  box-shadow: none;
+}
+
+// GtkTreeView paints a row cell by cell, so a radius would round every column of a
+// multi-column tree separately and leave gaps between them: rows stay square (upstream
+// does the same). Single-column sidebar trees round below.
+treeview.view:selected,
+treeview.view:selected:focus,
+treeview.view:selected:backdrop,
+treeview.view:not(:backdrop):not(:selected):hover {
+  border-radius: 0;
+  -gtk-outline-radius: 0;
+}
+
+treeview.view:not(:backdrop):not(:selected):hover,
+iconview:not(:selected):hover {
+  background-color: hx(hover);
+}
+
+iconview:not(:selected):hover {
+  border-radius: $_s;
+}
+
+treeview.view:disabled:selected,
+iconview:disabled:selected {
+  color: hx(text_disabled);
+}
+
+// Selected text (entries, text views): a stronger accent, it has no pill shape.
+selection,
+textview text selection,
+.view text selection {
+  background-color: hx-alpha(accent, 0.3);
+  color: hx(text_primary);
+}
+
+// --- List rows -------------------------------------------------------------------------------
+list > row,
+row {
+  border-radius: $_row;
+  -gtk-outline-radius: $_row;
+}
+
+list > row {
+  margin: 0 4px;
+}
+
+// Rows inside a card (`boxed-list`, `content`) are inset the same way, so the pill floats
+// inside the card.
+row.activatable:hover,
+row.activatable.has-open-popup {
+  background-color: hx(hover);
+}
+
+row.activatable:active {
+  background-color: hx(pressed);
+}
+
+row:selected,
+row.activatable:selected {
+  color: hx(text_primary);
+  background-color: hx(accent_container);
+  background-image: none;
+}
+
+// A selected row shows no hover or pressed change (hyprnux-ui).
+row.activatable:selected:hover,
+row.activatable:selected.has-open-popup,
+row.activatable:selected:active {
+  background-color: hx(accent_container);
+  background-image: none;
+}
+
+row.activatable:selected:backdrop {
+  background-color: hx(accent_container);
+  color: hx(text_primary);
+}
+
+// Keyboard focus inside a row: the ring stays inside, a row is clipped by its scroller.
+list row {
+  outline-color: hx(border_focus);
+  outline-offset: -2px;
+  -gtk-outline-radius: $_row;
+}
+
+// --- Sidebars --------------------------------------------------------------------------------
+// Rows of any sidebar: 32 high with the same inset pill. The places sidebar sets its own
+// 36px rows and paints the selection with the accent foreground.
+.sidebar row,
+.navigation-sidebar row,
+stacksidebar row,
+placessidebar row {
+  margin: 2px 12px;
+  padding: 0 12px;
+  border-radius: $_m;
+  -gtk-outline-radius: $_m;
+}
+
+// Unselected nav labels are dimmed.
+.sidebar row:not(:selected),
+.navigation-sidebar row:not(:selected),
+stacksidebar row:not(:selected),
+placessidebar row:not(:selected) {
+  color: hx(text_secondary);
+}
+
+placessidebar row {
+  min-height: 32px;
+}
+
+placessidebar row:selected,
+placessidebar row:selected:disabled,
+placessidebar row:selected:backdrop {
+  color: hx(text_primary);
+}
+
+placessidebar row.sidebar-new-bookmark-row {
+  color: hx(accent);
+}
+
+placessidebar row:drop(active):not(:disabled):selected {
+  color: hx(text_primary);
+  background-color: hx(accent_container);
+}
+
+// A sidebar that is a tree view (file managers) selects rows the way any tree does.
+treeview.view.sidebar:selected,
+treeview.view.sidebar:selected:focus,
+treeview.view.sidebar:selected:backdrop {
+  color: hx(text_primary);
+  background-color: hx(accent_container);
+  border-radius: $_m;
+}
+
+treeview.view.sidebar:not(:backdrop):not(:selected):hover {
+  background-color: hx(hover);
+  border-radius: $_m;
+}

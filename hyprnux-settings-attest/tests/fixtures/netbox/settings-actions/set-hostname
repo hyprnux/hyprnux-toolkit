@@ -1,0 +1,11 @@
+#!/usr/bin/sh
+# Sets the host name netbox announces on the network.
+# Argument 1: the label, checked again here; exit 15 when it is not one.
+set -eu
+label=$1
+case $label in
+  '' | -* | *- | *[!A-Za-z0-9-]*) exit 15 ;;
+esac
+[ "${#label}" -le 63 ] || exit 15
+umask 022
+printf '%s\n' "$label" > /etc/netbox/hostname.conf

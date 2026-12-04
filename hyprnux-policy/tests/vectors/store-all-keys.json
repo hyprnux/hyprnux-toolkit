@@ -1,0 +1,44 @@
+{
+  "sources": {
+    "order": [
+      "pacman",
+      "flatpak"
+    ],
+    "pacman": {
+      "enabled": true
+    },
+    "flatpak": {
+      "enabled": false,
+      "scope": "user"
+    },
+    "appimage": {
+      "enabled": false
+    },
+    "snap": {
+      "enabled": false
+    },
+    "aur": {
+      "enabled": false,
+      "browse": false,
+      "preferredVariant": "build",
+      "showBuildScript": true,
+      "confirmEachInstall": false
+    },
+    "apt": {
+      "enabled": false
+    }
+  },
+  "updates": {
+    "mode": "notify",
+    "frequency": "weekly",
+    "weekday": "sat",
+    "monthDay": 15,
+    "time": "06:30",
+    "notify": false,
+    "includeApps": true,
+    "onMetered": false
+  },
+  "images": {
+    "remote": "off"
+  }
+}

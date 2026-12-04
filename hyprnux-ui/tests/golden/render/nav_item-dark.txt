@@ -1,0 +1,51 @@
+# inputs sha256: fixture=8298f3139763293551be8f908959b95658ba380c2afe48b8e878f9f6b228eef5 fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of nav_item, dark theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== nav_item(House, "Home", active true) 240px wide
+room 240x100
+layout
+  0,0 240x32
+    12,0 216x32
+      12,7 64.86x18
+        12,7 18x18
+        38,9 38.86x14
+operations
+  text "\u{e2c2}" 12,7 18x18
+  text "Home" 38,9 38.86x14
+  tab stop 0,0 240x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 0,0 240x32 fill #1f57c72e radius 12,12,12,12
+    text ["\u{e2c2}"] at 12,7 ink #f5f5faff font "Phosphor" Normal size 18 min 18x18
+    text ["Home"] at 38,9 ink #f5f5faff font "DM Sans" Medium size 14 min 38.86x14
+== nav_item(House, "A rather long page name here", active false) 240px wide
+room 240x100
+layout
+  0,0 240x32
+    12,0 216x32
+      12,2 187.83x28
+        12,7 18x18
+        38,2 161.83x28
+operations
+  text "\u{e2c2}" 12,7 18x18
+  text "A rather long page name here" 38,2 161.83x28
+  tab stop 0,0 240x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e2c2}"] at 12,7 ink #d1d1deff font "Phosphor" Normal size 18 min 18x18
+    text ["A rather long page name", "here"] at 38,2 ink #d1d1deff font "DM Sans" Medium size 14 min 161.83x28
+== nav_item(House, "A rather long page name here", active false) 160px wide
+room 160x100
+layout
+  0,0 160x32
+    12,0 136x32
+      12,2 132.55x28
+        12,7 18x18
+        38,2 106.55x28
+operations
+  text "\u{e2c2}" 12,7 18x18
+  text "A rather long page name here" 38,2 106.55x28
+  tab stop 0,0 160x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e2c2}"] at 12,7 ink #d1d1deff font "Phosphor" Normal size 18 min 18x18
+    text ["A rather long", "page name here"] at 38,2 ink #d1d1deff font "DM Sans" Medium size 14 min 106.55x28

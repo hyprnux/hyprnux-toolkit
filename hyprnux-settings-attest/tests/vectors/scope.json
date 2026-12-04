@@ -1,0 +1,332 @@
+[
+  {
+    "name": "the namespace itself",
+    "app": "com.example",
+    "classes": [
+      "user"
+    ],
+    "writes": [],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "user"
+      ],
+      "writesWithin": []
+    },
+    "expect": "ok"
+  },
+  {
+    "name": "an app below the namespace",
+    "app": "com.example.netbox",
+    "classes": [
+      "user"
+    ],
+    "writes": [],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "user"
+      ],
+      "writesWithin": []
+    },
+    "expect": "ok"
+  },
+  {
+    "name": "two labels below",
+    "app": "com.example.net.box",
+    "classes": [
+      "readOnly"
+    ],
+    "writes": [],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "readOnly"
+      ],
+      "writesWithin": []
+    },
+    "expect": "ok"
+  },
+  {
+    "name": "a name that only starts like the namespace",
+    "app": "com.examples.netbox",
+    "classes": [
+      "user"
+    ],
+    "writes": [],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "user"
+      ],
+      "writesWithin": []
+    },
+    "expect": "scope-namespace"
+  },
+  {
+    "name": "the namespace's parent",
+    "app": "com.example",
+    "classes": [
+      "user"
+    ],
+    "writes": [],
+    "certificate": {
+      "namespace": "com.example.netbox",
+      "classes": [
+        "user"
+      ],
+      "writesWithin": []
+    },
+    "expect": "scope-namespace"
+  },
+  {
+    "name": "another publisher",
+    "app": "org.example.netbox",
+    "classes": [
+      "user"
+    ],
+    "writes": [],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "user"
+      ],
+      "writesWithin": []
+    },
+    "expect": "scope-namespace"
+  },
+  {
+    "name": "no item at all",
+    "app": "com.example.netbox",
+    "classes": [],
+    "writes": [],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "readOnly"
+      ],
+      "writesWithin": []
+    },
+    "expect": "ok"
+  },
+  {
+    "name": "a class the certificate lacks",
+    "app": "com.example.netbox",
+    "classes": [
+      "readOnly",
+      "user"
+    ],
+    "writes": [],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "readOnly"
+      ],
+      "writesWithin": []
+    },
+    "expect": "scope-class"
+  },
+  {
+    "name": "root without root",
+    "app": "com.example.netbox",
+    "classes": [
+      "root",
+      "user"
+    ],
+    "writes": [
+      "/etc/netbox/a"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "system",
+        "user"
+      ],
+      "writesWithin": [
+        "/etc/netbox"
+      ]
+    },
+    "expect": "scope-class"
+  },
+  {
+    "name": "classes are not ordered: system does not cover user",
+    "app": "com.example.netbox",
+    "classes": [
+      "user"
+    ],
+    "writes": [
+      "/etc/netbox/a"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "system"
+      ],
+      "writesWithin": [
+        "/etc/netbox"
+      ]
+    },
+    "expect": "scope-class"
+  },
+  {
+    "name": "a write equal to an entry",
+    "app": "com.example.netbox",
+    "classes": [
+      "root"
+    ],
+    "writes": [
+      "/etc/netbox"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "root"
+      ],
+      "writesWithin": [
+        "/etc/netbox"
+      ]
+    },
+    "expect": "ok"
+  },
+  {
+    "name": "writes below entries",
+    "app": "com.example.netbox",
+    "classes": [
+      "root",
+      "user"
+    ],
+    "writes": [
+      "/etc/netbox/a/b.conf",
+      "~/.config/hyprnux/netbox/settings.json"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "root",
+        "user"
+      ],
+      "writesWithin": [
+        "/etc/netbox",
+        "~/.config/hyprnux/netbox"
+      ]
+    },
+    "expect": "ok"
+  },
+  {
+    "name": "a write that only starts like an entry",
+    "app": "com.example.netbox",
+    "classes": [
+      "root"
+    ],
+    "writes": [
+      "/etc/netboxes/a"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "root"
+      ],
+      "writesWithin": [
+        "/etc/netbox"
+      ]
+    },
+    "expect": "scope-writes"
+  },
+  {
+    "name": "a write outside every entry",
+    "app": "com.example.netbox",
+    "classes": [
+      "root"
+    ],
+    "writes": [
+      "/etc/netbox/a",
+      "/etc/passwd"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "root"
+      ],
+      "writesWithin": [
+        "/etc/netbox"
+      ]
+    },
+    "expect": "scope-writes"
+  },
+  {
+    "name": "an absolute entry does not cover the home folder",
+    "app": "com.example.netbox",
+    "classes": [
+      "root"
+    ],
+    "writes": [
+      "~/.config/hyprnux/netbox/a"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "root"
+      ],
+      "writesWithin": [
+        "/home"
+      ]
+    },
+    "expect": "scope-writes"
+  },
+  {
+    "name": "no expansion: ~/ is not /home",
+    "app": "com.example.netbox",
+    "classes": [
+      "root"
+    ],
+    "writes": [
+      "/home/x/.config/hyprnux/netbox/a"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "root"
+      ],
+      "writesWithin": [
+        "~/.config/hyprnux/netbox"
+      ]
+    },
+    "expect": "scope-writes"
+  },
+  {
+    "name": "no writesWithin bounds nothing for user pages",
+    "app": "com.example.netbox",
+    "classes": [
+      "user"
+    ],
+    "writes": [
+      "~/.config/anything"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "user"
+      ],
+      "writesWithin": []
+    },
+    "expect": "ok"
+  },
+  {
+    "name": "the namespace is checked before classes",
+    "app": "org.example.x",
+    "classes": [
+      "root"
+    ],
+    "writes": [
+      "/etc/x"
+    ],
+    "certificate": {
+      "namespace": "com.example",
+      "classes": [
+        "user"
+      ],
+      "writesWithin": []
+    },
+    "expect": "scope-namespace"
+  }
+]

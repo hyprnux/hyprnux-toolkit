@@ -1,0 +1,13 @@
+# inputs sha256: fixture=249a0f25a40e887d7d6c8a08482b9e4ae0742a5dd30fcd2edc7a02035febef5f fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of popover_panel, light theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== popover_panel(button(body("Open")), body("Inside"), closed, PanelOptions::default())
+room 400x300
+layout
+  0,0 55.59x28.2
+    10,5 35.59x18.2
+operations
+  text "Open" 10,5 35.59x18.2
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 0,0 55.59x28.2 fill #3370d180 radius 2,2,2,2
+    text ["Open"] at 10,5 ink #0f0f17ff font "DM Sans" Normal size 14 min 35.59x18.2

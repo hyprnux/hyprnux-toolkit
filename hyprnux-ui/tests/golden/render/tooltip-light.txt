@@ -1,0 +1,11 @@
+# inputs sha256: fixture=5cbfe9322f1e056746d4abe2880bae4211b0d20b894cd59c34333c5697d5237d fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of tooltip, light theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== tooltip(body("Hover me"), "The whole name", Right), closed
+room 200x100
+layout
+  0,0 62.5x18.2
+operations
+  text "Hover me" 0,0 62.5x18.2
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["Hover me"] at 0,0 ink #0f0f17ff font "DM Sans" Normal size 14 min 62.5x18.2

@@ -1,0 +1,320 @@
+{
+  "_comment": "This file is the executable spec for the appearance.json five-tier merge (see appearance-schema.md). It is run by two independent implementations: hyprnux-appearance/src/appearance/cascade.rs's `merge_vectors_match_expected` test (Rust), and the shell's services/config/cascade.mjs through tests/tst_appearance_cascade.qml (same algorithm, same vectors). It lives under hyprnux-ui/docs because hyprnux-settings' tests include it by that relative path. Keep both in sync with this file, not with each other.",
+  "_shape": "Each vector's `tiers.newUser`/`tiers.newEtc` are already flat (the new appearance.json shape — no wrapper). `tiers.legacyUser`/`tiers.legacyEtc` are in the RAW legacy hyprnux-shell/config.json shape (an optional `designSystem` object, an optional `appearance` object and an optional `hyprglass.sync` object) and must be key-mapped (drop the `designSystem.` prefix; copy `appearance.accentColor`/`appearance.fontFamily`/`appearance.fontFamilyMono` over under the same names; copy each boolean `hyprglass.sync.<use>` of windows/hyprnuxApps/bar/panels/desktop to `glass.usage.<use>`) before merging — this mapping step is itself part of what these vectors verify. `null` for any of the four override tiers means \"tier absent\" (no file) — not a tombstone; a tombstone is a JSON `null` *inside* `tiers.newUser`'s object, at any depth. `tiers.default` is always present. Precedence, highest first: newUser > legacyUser > newEtc > legacyEtc > default. Objects deep-merge key by key; anything else (scalar, array, or a type mismatch) is replaced whole by the higher tier.",
+  "_system_flag": "A vector with `\"system\": true` (default false when omitted) is run against the SYSTEM-only resolution instead (`cascade::system_effective_value`'s own algorithm): `tiers.newUser`/`tiers.legacyUser` are read (so a vector can prove they're ignored) but never fed into that resolution, and a tombstone (`null`) inside `tiers.newEtc` skips exactly `tiers.legacyEtc` — the same one-tier-down skip a plain vector's `tiers.newUser` tombstone applies against `tiers.legacyUser` — falling through to `tiers.default`.",
+  "vectors": [
+  {
+    "name": "leaf merge: new-user overrides one key, siblings fall through to default",
+    "tiers": {
+      "newUser": { "theme": "light" },
+      "legacyUser": null,
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "theme": "system", "roundness": 1.0, "accentColor": "#4D8FEB" }
+    },
+    "expected": { "theme": "light", "roundness": 1.0, "accentColor": "#4D8FEB" }
+  },
+  {
+    "name": "leaf merge: every tier contributes a different untouched key",
+    "tiers": {
+      "newUser": { "roundness": 0.5 },
+      "legacyUser": { "designSystem": { "windowControls": "always" } },
+      "newEtc": { "showWindowTitle": true },
+      "legacyEtc": { "designSystem": { "navigationStyle": "rail" } },
+      "default": {
+        "theme": "system",
+        "roundness": 1.0,
+        "windowControls": "auto",
+        "showWindowTitle": false,
+        "navigationStyle": "sidebar"
+      }
+    },
+    "expected": {
+      "theme": "system",
+      "roundness": 0.5,
+      "windowControls": "always",
+      "showWindowTitle": true,
+      "navigationStyle": "rail"
+    }
+  },
+  {
+    "name": "precedence: new-user wins when all five tiers set the same leaf",
+    "tiers": {
+      "newUser": { "theme": "light" },
+      "legacyUser": { "designSystem": { "theme": "dark" } },
+      "newEtc": { "theme": "dark" },
+      "legacyEtc": { "designSystem": { "theme": "dark" } },
+      "default": { "theme": "system" }
+    },
+    "expected": { "theme": "light" }
+  },
+  {
+    "name": "tombstone leaf: new-user null skips legacy-user, no lower tier has it, reverts to default",
+    "tiers": {
+      "newUser": { "theme": null },
+      "legacyUser": { "designSystem": { "theme": "light" } },
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "theme": "system" }
+    },
+    "expected": { "theme": "system" }
+  },
+  {
+    "name": "tombstone leaf: falls through past legacy-user to new-etc when new-etc has it",
+    "tiers": {
+      "newUser": { "theme": null },
+      "legacyUser": { "designSystem": { "theme": "light" } },
+      "newEtc": { "theme": "dark" },
+      "legacyEtc": { "designSystem": { "theme": "light" } },
+      "default": { "theme": "system" }
+    },
+    "expected": { "theme": "dark" }
+  },
+  {
+    "name": "tombstone leaf: falls through to legacy-etc when new-etc doesn't have it",
+    "tiers": {
+      "newUser": { "theme": null },
+      "legacyUser": { "designSystem": { "theme": "light" } },
+      "newEtc": null,
+      "legacyEtc": { "designSystem": { "theme": "dark" } },
+      "default": { "theme": "system" }
+    },
+    "expected": { "theme": "dark" }
+  },
+  {
+    "name": "tombstone subtree: whole fontSizes object reverts to default, skipping legacy-user's override",
+    "tiers": {
+      "newUser": { "fontSizes": null },
+      "legacyUser": { "designSystem": {}, "appearance": {} },
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "fontSizes": { "body": 14, "caption": 12, "heading": 16, "mono": 13 } }
+    },
+    "expected": { "fontSizes": { "body": 14, "caption": 12, "heading": 16, "mono": 13 } }
+  },
+  {
+    "name": "tombstone leaf inside an object: one sub-field reverts, its siblings keep the legacy-user override",
+    "tiers": {
+      "newUser": { "fontSizes": { "body": null, "caption": 13 } },
+      "legacyUser": { "designSystem": { "fontSizes": { "body": 20, "caption": 20, "heading": 20 } } },
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "fontSizes": { "body": 14, "caption": 12, "heading": 16, "mono": 13 } }
+    },
+    "expected": { "fontSizes": { "body": 14, "caption": 13, "heading": 20, "mono": 13 } }
+  },
+  {
+    "name": "tombstone with nothing beneath: the key is removed, never left null, even where legacy-user set it",
+    "tiers": {
+      "newUser": { "glass": { "apps": { "foot": null, "kitty": null } }, "unknownKey": null },
+      "legacyUser": { "designSystem": { "glass": { "apps": { "kitty": "clear" } } } },
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "glass": { "preset": "hyprnux", "apps": {} } }
+    },
+    "expected": { "glass": { "preset": "hyprnux", "apps": {} } }
+  },
+  {
+    "name": "arrays are leaves: a shorter override array replaces the default array whole, never index-merged",
+    "tiers": {
+      "newUser": { "otherApps": { "recentAccents": ["#112233"] } },
+      "legacyUser": null,
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "otherApps": { "recentAccents": ["#4D8FEB", "#00FF00", "#FF0000"] } }
+    },
+    "expected": { "otherApps": { "recentAccents": ["#112233"] } }
+  },
+  {
+    "name": "legacy key mapping: designSystem prefix dropped, appearance.* mapped onto the same flat names",
+    "tiers": {
+      "newUser": null,
+      "legacyUser": {
+        "bar": { "enabled": true },
+        "designSystem": { "theme": "dark", "roundness": 0.5 },
+        "appearance": {
+          "accentColor": "#112233",
+          "fontFamily": "Inter",
+          "fontFamilyMono": "Fira Code",
+          "roundWindows": false,
+          "motion": { "durationFast": 100 }
+        }
+      },
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": {
+        "theme": "system",
+        "roundness": 1.0,
+        "accentColor": "#4D8FEB",
+        "fontFamily": "DM Sans",
+        "fontFamilyMono": "JetBrains Mono"
+      }
+    },
+    "expected": {
+      "theme": "dark",
+      "roundness": 0.5,
+      "accentColor": "#112233",
+      "fontFamily": "Inter",
+      "fontFamilyMono": "Fira Code"
+    }
+  },
+  {
+    "name": "legacy key mapping: new-format legacy-etc tier maps the same way as legacy-user",
+    "tiers": {
+      "newUser": null,
+      "legacyUser": null,
+      "newEtc": null,
+      "legacyEtc": {
+        "designSystem": { "windowControlsStyle": "dots" },
+        "appearance": { "accentColor": "#AABBCC" }
+      },
+      "default": { "windowControlsStyle": "handle", "accentColor": "#4D8FEB" }
+    },
+    "expected": { "windowControlsStyle": "dots", "accentColor": "#AABBCC" }
+  },
+  {
+    "name": "bad values: a type mismatch (object default, scalar override) is a full overwrite, not a merge error",
+    "tiers": {
+      "newUser": { "background": "oops-not-an-object" },
+      "legacyUser": null,
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "background": { "mode": "liquidPreset", "preset": "frosted" } }
+    },
+    "expected": { "background": "oops-not-an-object" }
+  },
+  {
+    "name": "bad values: legacy tier's appearance object missing a mapped key leaves that name untouched",
+    "tiers": {
+      "newUser": null,
+      "legacyUser": { "designSystem": { "theme": "dark" }, "appearance": { "accentColor": "#112233" } },
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "theme": "system", "fontFamily": "DM Sans", "accentColor": "#4D8FEB" }
+    },
+    "expected": { "theme": "dark", "fontFamily": "DM Sans", "accentColor": "#112233" }
+  },
+  {
+    "name": "absent legacy wrapper objects: a legacy tier with neither designSystem nor appearance contributes nothing",
+    "tiers": {
+      "newUser": null,
+      "legacyUser": { "bar": { "enabled": true } },
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "theme": "system" }
+    },
+    "expected": { "theme": "system" }
+  },
+  {
+    "name": "legacy key mapping: each boolean hyprglass.sync.<use> is glass.usage.<use>; a non-boolean, an unknown use and hyprglass.enabled are not carried over",
+    "tiers": {
+      "newUser": null,
+      "legacyUser": {
+        "hyprglass": { "enabled": false, "sync": { "windows": false, "bar": "no", "panels": null, "desktop": false, "other": false } }
+      },
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": { "glass": { "preset": "hyprnux" } }
+    },
+    "expected": { "glass": { "preset": "hyprnux", "usage": { "windows": false, "desktop": false } } }
+  },
+  {
+    "name": "legacy key mapping: a new-user glass.usage value wins over the legacy hyprglass.sync one, a new-user tombstone skips it",
+    "tiers": {
+      "newUser": { "glass": { "usage": { "bar": true, "desktop": null, "panels": null } } },
+      "legacyUser": { "hyprglass": { "sync": { "windows": false, "bar": false, "desktop": false, "panels": false } } },
+      "newEtc": null,
+      "legacyEtc": { "hyprglass": { "sync": { "desktop": true } } },
+      "default": { "glass": { "preset": "hyprnux" } }
+    },
+    "expected": { "glass": { "preset": "hyprnux", "usage": { "windows": false, "bar": true, "desktop": true } } }
+  },
+  {
+    "name": "system: new-etc overrides default when legacy-etc is absent (the two user tiers are also absent here, see the dedicated \"ignored\" vector below for the case where they're present)",
+    "system": true,
+    "tiers": {
+      "newUser": null,
+      "legacyUser": null,
+      "newEtc": { "theme": "dark", "roundness": 0.5 },
+      "legacyEtc": null,
+      "default": { "theme": "system", "roundness": 1.0, "accentColor": "#4D8FEB" }
+    },
+    "expected": { "theme": "dark", "roundness": 0.5, "accentColor": "#4D8FEB" }
+  },
+  {
+    "name": "system: legacy-etc (mapped) fills in whatever new-etc doesn't override",
+    "system": true,
+    "tiers": {
+      "newUser": null,
+      "legacyUser": null,
+      "newEtc": { "roundness": 0.5 },
+      "legacyEtc": {
+        "designSystem": { "windowControlsStyle": "dots" },
+        "appearance": { "accentColor": "#112233" }
+      },
+      "default": { "roundness": 1.0, "windowControlsStyle": "handle", "accentColor": "#4D8FEB" }
+    },
+    "expected": { "roundness": 0.5, "windowControlsStyle": "dots", "accentColor": "#112233" }
+  },
+  {
+    "name": "system: new-etc tombstone skips legacy-etc, reverting straight to default",
+    "system": true,
+    "tiers": {
+      "newUser": null,
+      "legacyUser": null,
+      "newEtc": { "theme": null },
+      "legacyEtc": { "designSystem": { "theme": "light" } },
+      "default": { "theme": "system" }
+    },
+    "expected": { "theme": "system" }
+  },
+  {
+    "name": "system: nested objects (background, glass) merge per-leaf under the new-etc tier, same as every other key",
+    "system": true,
+    "tiers": {
+      "newUser": null,
+      "legacyUser": null,
+      "newEtc": {
+        "background": { "alpha": 0.5 },
+        "glass": { "preset": "frosted" }
+      },
+      "legacyEtc": null,
+      "default": {
+        "background": { "mode": "liquidPreset", "preset": "frosted", "alpha": 1.0 },
+        "glass": { "preset": "hyprnux", "apps": {}, "presets": {}, "materials": {} }
+      }
+    },
+    "expected": {
+      "background": { "mode": "liquidPreset", "preset": "frosted", "alpha": 0.5 },
+      "glass": { "preset": "frosted", "apps": {}, "presets": {}, "materials": {} }
+    }
+  },
+  {
+    "name": "system: the two user tiers are ignored even when present in the file (would resolve to \"user-would-win-if-included\" instead of \"dark\" if a bug fed them into the system resolution)",
+    "system": true,
+    "tiers": {
+      "newUser": { "theme": "user-would-win-if-included" },
+      "legacyUser": { "designSystem": { "theme": "user-would-win-if-included" } },
+      "newEtc": { "roundness": 0.5 },
+      "legacyEtc": { "designSystem": { "theme": "dark" } },
+      "default": { "theme": "system", "roundness": 1.0 }
+    },
+    "expected": { "theme": "dark", "roundness": 0.5 }
+  },
+  {
+    "name": "leaf merge: new-user overrides only themeSchedule.mode, siblings fall through to default",
+    "tiers": {
+      "newUser": { "themeSchedule": { "mode": "customTimes" } },
+      "legacyUser": null,
+      "newEtc": null,
+      "legacyEtc": null,
+      "default": {
+        "themeSchedule": { "mode": "daynight", "location": "auto", "customStart": "19:00", "customEnd": "07:00" }
+      }
+    },
+    "expected": {
+      "themeSchedule": { "mode": "customTimes", "location": "auto", "customStart": "19:00", "customEnd": "07:00" }
+    }
+  }
+  ]
+}

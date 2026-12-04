@@ -1,0 +1,75 @@
+// The whole GTK3 theme: upstream's entry files, minus the variant, then our partials.
+//
+// Both `gtk.scss` and `gtk-dark.scss` configure `settings` with their variant and
+// then `@use` this file, so the list of partials exists once. The upstream block below
+// must list exactly the partials of upstream's `sass/gtk.scss`, in the same order
+// (`meson test` compares them, see UPSTREAM.md). CSS is emitted in `@use` order:
+// ours comes last so equal-specificity rules win.
+
+// --- upstream (adw-gtk3), verbatim order -------------------------------------------
+@use 'colors-public';
+@use 'common';
+@use 'widgets/views';
+@use 'widgets/labels';
+@use 'widgets/spinner';
+@use 'widgets/entries';
+@use 'widgets/buttons';
+@use 'widgets/links';
+@use 'widgets/spin-button';
+@use 'widgets/combo-box';
+@use 'widgets/toolbars';
+@use 'widgets/header-bar';
+@use 'widgets/pathbar';
+@use 'widgets/treeviews';
+@use 'widgets/menus';
+@use 'widgets/popovers';
+@use 'widgets/notebook';
+@use 'widgets/scrolling';
+@use 'widgets/switch';
+@use 'widgets/checks';
+@use 'widgets/scale';
+@use 'widgets/progress-bar';
+@use 'widgets/level-bar';
+@use 'widgets/print-dialog';
+@use 'widgets/frame';
+@use 'widgets/lists';
+@use 'widgets/app-notification';
+@use 'widgets/expander';
+@use 'widgets/calendar';
+@use 'widgets/message-dialog';
+@use 'widgets/sidebars';
+@use 'widgets/file-chooser';
+@use 'widgets/paned';
+@use 'widgets/info-bar';
+@use 'widgets/tooltip';
+@use 'widgets/color-chooser';
+@use 'widgets/misc';
+@use 'widgets/window';
+@use 'libhandy';
+@use 'libgranite';
+@use 'apps';
+
+// --- ours ---------------------------------------------------------------------------
+// After upstream's colors: these definitions replace upstream's, for every rule.
+@use 'named-colors';
+
+// One partial per control family (docs/third-party-theming.md,
+// "Which controls does it draw?"), so a change to one family stays in its
+// own file.
+@use 'surfaces' as hx-surfaces;
+@use 'buttons' as hx-buttons;
+@use 'entries' as hx-entries;
+@use 'checks-switches' as hx-checks-switches;
+@use 'sliders-progress' as hx-sliders-progress;
+@use 'combos' as hx-combos;
+@use 'tabs' as hx-tabs;
+@use 'menus-popovers' as hx-menus-popovers;
+@use 'lists-selection' as hx-lists-selection;
+@use 'scrollbars' as hx-scrollbars;
+@use 'tooltips' as hx-tooltips;
+@use 'headers' as hx-headers;
+@use 'window-controls' as hx-window-controls;
+@use 'focus-motion' as hx-focus-motion;
+
+// Applications Hyprnux ships by default; after every family so its rules win ties.
+@use 'default-apps' as hx-default-apps;

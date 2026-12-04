@@ -1,0 +1,10 @@
+{
+  "sources": {
+    "aur": { "enabled": false },
+    "flatpak": { "enabled": true },
+    "allowed_repos": ["core", "extra", "hyprnux-core"]
+  },
+  "updates": { "interval_hours": 24 },
+  "ui": { "scale": 1.5 },
+  "mirror": { "url": "https://mirror.example.org/arch" }
+}

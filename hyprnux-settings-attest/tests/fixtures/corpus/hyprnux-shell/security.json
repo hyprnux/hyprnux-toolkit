@@ -1,0 +1,23 @@
+{
+  "id": "security",
+  "name": "$shell.security.name",
+  "icon": "shield-check",
+  "category": "System",
+  "order": 104,
+  "configPath": null,
+  "sections": [
+    {
+      "title": "$shell.security.sections.adminPasswords",
+      "advanced": true,
+      "controls": [
+        {
+          "type": "toggle",
+          "key": "polkit.agentEnabled",
+          "label": "$shell.security.polkitAgent.label",
+          "description": "$shell.security.polkitAgent.description",
+          "info": "$shell.security.polkitAgent.info"
+        }
+      ]
+    }
+  ]
+}

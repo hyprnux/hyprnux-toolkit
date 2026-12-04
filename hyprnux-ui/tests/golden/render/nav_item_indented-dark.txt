@@ -1,0 +1,54 @@
+# inputs sha256: fixture=694eab9960e136381a9d1d96e7e8700668ba1e8e176a7ae8813bf1e465555b28 fonts=02d7615ecb8d97bff53c2cdfa90557cfb373d359eb693542aa08be8ab3caaa90
+# render golden of nav_item_indented, dark theme; accept a change with HYPRNUX_GOLDEN=bless cargo test render_golden, committed on its own
+== nav_item_indented(House, "Home", active true) 240px wide
+room 240x100
+layout
+  0,0 240x32
+    16,0 224x32
+      28,0 200x32
+        28,7 64.86x18
+          28,7 18x18
+          54,9 38.86x14
+operations
+  text "\u{e2c2}" 28,7 18x18
+  text "Home" 54,9 38.86x14
+  tab stop 16,0 224x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    quad 16,0 224x32 fill #1f57c72e radius 12,12,12,12
+    text ["\u{e2c2}"] at 28,7 ink #f5f5faff font "Phosphor" Normal size 18 min 18x18
+    text ["Home"] at 54,9 ink #f5f5faff font "DM Sans" Medium size 14 min 38.86x14
+== nav_item_indented(House, "A rather long page name here", active false) 240px wide
+room 240x100
+layout
+  0,0 240x32
+    16,0 224x32
+      28,0 200x32
+        28,2 187.83x28
+          28,7 18x18
+          54,2 161.83x28
+operations
+  text "\u{e2c2}" 28,7 18x18
+  text "A rather long page name here" 54,2 161.83x28
+  tab stop 16,0 224x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e2c2}"] at 28,7 ink #d1d1deff font "Phosphor" Normal size 18 min 18x18
+    text ["A rather long page name", "here"] at 54,2 ink #d1d1deff font "DM Sans" Medium size 14 min 161.83x28
+== nav_item_indented(House, "A rather long page name here", active false) 160px wide
+room 160x100
+layout
+  0,0 160x32
+    16,0 144x32
+      28,0 120x32
+        28,0 111.06x32
+          28,7 18x18
+          54,0 85.06x32
+operations
+  text "\u{e2c2}" 28,7 18x18
+  text "A rather long page name here" 54,0 85.06x32
+  tab stop 16,0 144x32
+drawn
+  layer 0 clip -inf,-inf infxinf
+    text ["\u{e2c2}"] at 28,7 ink #d1d1deff font "Phosphor" Normal size 18 min 18x18
+    text ["A rather long", "page name", "here"] at 54,-5 ink #d1d1deff font "DM Sans" Medium size 14 min 85.06x42

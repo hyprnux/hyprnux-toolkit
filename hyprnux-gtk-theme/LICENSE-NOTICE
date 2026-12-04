@@ -1,0 +1,8 @@
+hyprnux-gtk-theme licensing
+
+- Hyprnux's own files (src/, values/, tools/, meson/, meson.build) are MIT.
+- Everything under upstream/ (the adw-gtk3 SCSS, assets and libadwaita
+  tweaks the themes are compiled from) is adw-gtk3, copyright its authors,
+  under the GNU LGPL 2.1 or later. Its full text is LICENSE.adw-gtk3 in this
+  directory. The generated gtk-3.0/gtk.css, gtk-4.0/libadwaita.css and the
+  assets/ directories are derived from it and carry the same license.

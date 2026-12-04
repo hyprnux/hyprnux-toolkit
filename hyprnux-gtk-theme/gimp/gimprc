@@ -1,0 +1,7 @@
+# Hyprnux's system defaults for GIMP 3, read through GIMP3_SYSCONFDIR (set for the session by
+# this package's hyprland.d drop-in). GIMP's own theme draws its window buttons and colors and
+# stays dark; "System" hands them to the Hyprnux GTK theme, and its color scheme follows the
+# desktop's light/dark through the portal. A choice made in GIMP's Preferences is written to the
+# user's gimprc and wins.
+(theme "System")
+(theme-color-scheme system)

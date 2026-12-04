@@ -1,0 +1,24 @@
+{
+  "netbox": {
+    "page": {
+      "name": "Netbox",
+      "sections": {
+        "name": "Name on the network"
+      }
+    },
+    "hostName": {
+      "label": "Host name",
+      "apply": {
+        "label": "Apply the host name",
+        "description": "Writes the name netbox announces on the network for every account.",
+        "confirm": {
+          "title": "Change the host name?",
+          "body": "Every account of this computer is announced under the new name.",
+          "confirmLabel": "Change"
+        },
+        "done": "The host name is changed.",
+        "badLabel": "A host name has letters, digits and hyphens, up to 63 characters."
+      }
+    }
+  }
+}
