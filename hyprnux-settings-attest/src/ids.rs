@@ -90,7 +90,10 @@ checked_string!(
     /// A lowercase hex SHA-256 (64 characters).
     Digest,
     "digest",
-    |value| value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    |value| value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 );
 
 checked_string!(
@@ -100,7 +103,9 @@ checked_string!(
     "OpenPGP fingerprint",
     |value| {
         matches!(value.len(), 40 | 64)
-            && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F'))
+            && value
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F'))
     }
 );
 
@@ -182,6 +187,20 @@ pub fn is_action_id(id: &str) -> bool {
     id.len() <= ACTION_ID_MAX
         && id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && words.all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// The longest provider id.
+pub const PROVIDER_ID_MAX: usize = 32;
+
+/// A provider id: `^[a-z][a-z0-9-]*$`, 1 to [`PROVIDER_ID_MAX`]
+/// characters (a lowercase letter, then lowercase letters, digits and
+/// hyphens).
+pub fn is_provider_id(id: &str) -> bool {
+    id.len() <= PROVIDER_ID_MAX
+        && id.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// The page id of a built-in source's actions: the prefix and `source`

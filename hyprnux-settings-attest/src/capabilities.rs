@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::ids::{is_action_id, is_provider_id};
 use crate::tables;
 
 /// What a capability changes, in order: `readOnly` < `user` <
@@ -159,6 +160,7 @@ pub fn extract(manifest: &Value) -> Capabilities {
         any_reference: false,
         any_video: false,
         any_provider_choices: false,
+        live_providers: BTreeSet::new(),
     };
     extractor.manifest(manifest);
     extractor.finish(manifest)
@@ -222,6 +224,10 @@ struct Extractor<'a> {
     /// Whether an `optionsFrom` names the `provider` source (see
     /// `provider-choices@1`).
     any_provider_choices: bool,
+    /// The ids of the providers whose declaration has a `live` object
+    /// (version 1): their capabilities come from the declaration, so a
+    /// control bound to `provider:<id>` adds nothing of its own.
+    live_providers: BTreeSet<&'a str>,
 }
 
 fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
@@ -290,6 +296,15 @@ impl<'a> Extractor<'a> {
     /// file, its policy files, its sections and, for a version 1 page, its
     /// declared actions.
     fn manifest(&mut self, m: &'a Value) {
+        if self.v1 {
+            if let Some(providers) = object(m, "providers") {
+                for (id, provider) in providers {
+                    if object(provider, "live").is_some() {
+                        self.live_providers.insert(id.as_str());
+                    }
+                }
+            }
+        }
         if let Some(extends) = text(m, "extends") {
             self.add(
                 format!("extends:{extends}"),
@@ -474,6 +489,9 @@ impl<'a> Extractor<'a> {
 
     /// Records the item that binding a control to a live source adds.
     fn bind(&mut self, c: &'a Value, kind: &str, source: &str) {
+        if self.is_live_provider(source) {
+            return; // the provider's declaration: `live_provider`
+        }
         let row = tables::source(source);
         self.add(format!("source:{source}"), row.bind.0, row.bind.1, &[]);
         for (id, confirmed, origin) in source_actions(c, kind) {
@@ -495,9 +513,54 @@ impl<'a> Extractor<'a> {
         let Some(source) = text(action, "source").or_else(|| text(c, "source")) else {
             return;
         };
+        if self.is_live_provider(source) {
+            return; // the provider's declaration: `live_provider`
+        }
         let row = tables::source(source);
         self.add(format!("source:{source}"), row.bind.0, row.bind.1, &[]);
         self.action_item(row, source, id, false, Origin::Plain);
+    }
+
+    /// Whether `source` is `provider:<id>` of a provider whose declaration
+    /// has a `live` object.
+    fn is_live_provider(&self, source: &str) -> bool {
+        source
+            .strip_prefix("provider:")
+            .is_some_and(|id| self.live_providers.contains(id))
+    }
+
+    /// Records a live provider's declaration: `source:provider:<id>` (right
+    /// `exec`, class `readOnly`) and `source:provider:<id>/<action id>` for
+    /// each entry of `live.actions`, with the class it gives (`user` when
+    /// `null`). `readOnly` and `user` need `exec`: the provider runs code
+    /// under the account. A class the standard refuses
+    /// ([`check_live_declaration`]) is
+    /// kept as written, so the page's class shows it, and one that is no class
+    /// at all is read as `root` (conservative). `live.access` derives
+    /// nothing: the page's signature covers it.
+    fn live_provider(&mut self, id: &str, live: &Map<String, Value>) {
+        self.add(
+            format!("source:provider:{id}"),
+            Right::Exec,
+            Class::ReadOnly,
+            &[],
+        );
+        let Some(actions) = live.get("actions").and_then(Value::as_object) else {
+            return;
+        };
+        for (action, class) in actions {
+            let class = match class {
+                Value::Null => Class::User,
+                Value::String(name) => Class::from_name(name).unwrap_or(Class::Root),
+                _ => Class::Root,
+            };
+            let right = match class {
+                Class::ReadOnly | Class::User => Right::Exec,
+                Class::System => Right::System,
+                Class::Root => Right::Root,
+            };
+            self.add(format!("source:provider:{id}/{action}"), right, class, &[]);
+        }
     }
 
     /// Records one action of a live source, with its class and its flags.
@@ -611,8 +674,11 @@ impl<'a> Extractor<'a> {
             }
         }
         if let Some(providers) = providers {
-            for format in providers.keys() {
-                self.add(format!("provider:{format}"), Right::Exec, Class::User, &[]);
+            for (id, declaration) in providers {
+                match object(declaration, "live") {
+                    Some(live) => self.live_provider(id, live),
+                    None => self.add(format!("provider:{id}"), Right::Exec, Class::User, &[]),
+                }
             }
         }
         for path in strings(m, "shortcutCatalogs") {
@@ -746,6 +812,100 @@ pub fn own_file_shape(path: &str, id: &str) -> bool {
     folders.starts_with(&[".config", "hyprnux", id])
         && name.len() > ".json".len()
         && name.ends_with(".json")
+}
+
+/// Why the `live` object of a provider declaration is refused (the loader's
+/// check; [`extract`] stays total and never refuses).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LiveDeclError {
+    /// The provider id is not 1 to 32 characters, a lowercase letter, then
+    /// lowercase letters, digits and hyphens.
+    #[error("{0:?} is not a provider id")]
+    ProviderId(String),
+    /// `live` is not an object.
+    #[error("provider {provider:?}: \"live\" is not an object")]
+    NotAnObject {
+        /// The provider's id.
+        provider: String,
+    },
+    /// `live.actions` is not an object.
+    #[error("provider {provider:?}: \"live.actions\" is not an object")]
+    ActionsNotAnObject {
+        /// The provider's id.
+        provider: String,
+    },
+    /// An entry of `live.actions` is named with something that is no action
+    /// id.
+    #[error("provider {provider:?}: {action:?} is not an action id")]
+    ActionId {
+        /// The provider's id.
+        provider: String,
+        /// The entry's name.
+        action: String,
+    },
+    /// An action's class is not `readOnly` or `user` (a provider action is
+    /// never `system` or `root`), or is no class at all.
+    #[error("provider {provider:?}: action {action:?} has class {class}, only readOnly or user")]
+    ActionClass {
+        /// The provider's id.
+        provider: String,
+        /// The action's id.
+        action: String,
+        /// The class as written (JSON text when it is not a string).
+        class: String,
+    },
+}
+
+/// Checks the `live` object of the declaration of provider `id`
+/// (`providers.<id>`): the id's grammar, `live` and `live.actions` being
+/// objects, action ids, and each class `readOnly` or `user` (`null` reads as
+/// the default, `user`). A declaration without `live` is a format provider
+/// and passes.
+pub fn check_live_declaration(id: &str, declaration: &Value) -> Result<(), LiveDeclError> {
+    let Some(live) = declaration.get("live") else {
+        return Ok(());
+    };
+    let provider = || id.to_owned();
+    if !is_provider_id(id) {
+        return Err(LiveDeclError::ProviderId(provider()));
+    }
+    let Some(live) = live.as_object() else {
+        return Err(LiveDeclError::NotAnObject {
+            provider: provider(),
+        });
+    };
+    let Some(actions) = live.get("actions") else {
+        return Ok(());
+    };
+    let Some(actions) = actions.as_object() else {
+        return Err(LiveDeclError::ActionsNotAnObject {
+            provider: provider(),
+        });
+    };
+    for (action, class) in actions {
+        if !is_action_id(action) {
+            return Err(LiveDeclError::ActionId {
+                provider: provider(),
+                action: action.clone(),
+            });
+        }
+        let refused = match class {
+            Value::Null => None,
+            Value::String(name) => match Class::from_name(name) {
+                Some(Class::ReadOnly | Class::User) => None,
+                _ => Some(name.clone()),
+            },
+            other => Some(other.to_string()),
+        };
+        if let Some(class) = refused {
+            return Err(LiveDeclError::ActionClass {
+                provider: provider(),
+                action: action.clone(),
+                class,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// An action's `run` and `after` executors.
@@ -918,6 +1078,11 @@ fn derived_requires(
     }
     if non_empty("providers") {
         found.insert("providers@1".to_owned());
+    }
+    let any_live = object(m, "providers")
+        .is_some_and(|map| map.values().any(|decl| object(decl, "live").is_some()));
+    if any_live {
+        found.insert("live-source@1".to_owned());
     }
     if non_empty("exports") {
         found.insert("exports@1".to_owned());
@@ -1280,6 +1445,212 @@ mod tests {
         let mut old = page(json!({"source": "provider", "key": "preset"}));
         old["schemaVersion"] = json!(0);
         assert!(extract(&old).requires.is_empty());
+    }
+
+    /// A version 1 page whose provider `droplets` has the `live` object
+    /// `live` and whose one section holds `controls`.
+    fn live_page(live: Value, controls: Value) -> Value {
+        json!({
+            "schemaVersion": 1, "app": "com.example.d", "id": "d",
+            "providers": {"droplets": {"exec": "provider/p", "sha256": "ab", "protocol": 1,
+                                       "live": live}},
+            "sections": [{"controls": controls}]
+        })
+    }
+
+    #[test]
+    fn a_provider_without_live_keeps_the_format_provider_derivation() {
+        let caps = extract(&json!({
+            "schemaVersion": 1, "app": "com.example.d", "id": "d",
+            "providers": {"myfmt": {"exec": "provider/p", "sha256": "ab", "protocol": 1}},
+            "sections": [{"controls": [
+                {"type": "info", "source": "provider:myfmt", "key": "k"}
+            ]}]
+        }));
+        assert_eq!(
+            refs(&caps),
+            [
+                "provider:myfmt Exec/User []",
+                "source:provider:myfmt Account/Root []"
+            ]
+        );
+        assert_eq!(caps.requires, ["providers@1"]);
+        // `live` that is no object is no live declaration: the format provider.
+        let odd = extract(&json!({
+            "schemaVersion": 1, "id": "d",
+            "providers": {"myfmt": {"exec": "p", "sha256": "ab", "protocol": 1, "live": 5}}
+        }));
+        assert_eq!(refs(&odd), ["provider:myfmt Exec/User []"]);
+        assert_eq!(odd.requires, ["providers@1"]);
+    }
+
+    #[test]
+    fn a_live_provider_without_action_is_read_only_exec() {
+        let controls = json!([
+            {"type": "info", "source": "provider:droplets", "key": "engine.state"},
+            {"type": "list", "source": "provider:droplets", "key": "detected"}
+        ]);
+        let caps = extract(&live_page(
+            json!({"access": {"read": ["/etc/hyprnux/droplets"], "write": []}}),
+            controls.clone(),
+        ));
+        assert_eq!(refs(&caps), ["source:provider:droplets Exec/ReadOnly []"]);
+        assert_eq!(caps.class, Class::ReadOnly);
+        assert_eq!(caps.requires, ["live-source@1", "providers@1"]);
+        assert!(caps.writes.is_empty());
+        let empty = extract(&live_page(json!({"actions": {}}), controls.clone()));
+        assert_eq!(refs(&empty), ["source:provider:droplets Exec/ReadOnly []"]);
+        // A version 0 page ignores declarations: its controls keep the
+        // conservative derivation of a source it does not declare
+        // (account, root), never the live one (exec, readOnly).
+        let mut old = live_page(json!({}), controls);
+        old["schemaVersion"] = json!(0);
+        let old = extract(&old);
+        let old_refs = refs(&old);
+        assert!(!old_refs.is_empty());
+        assert!(old_refs
+            .iter()
+            .all(|item| item.starts_with("source:provider:droplets Account/Root")));
+        assert!(!old
+            .requires
+            .iter()
+            .any(|require| require == "live-source@1"));
+    }
+
+    #[test]
+    fn live_actions_take_their_own_classes() {
+        let caps = extract(&live_page(
+            json!({
+                "actions": {"copy-id": "readOnly", "set-source": "user", "reload": null},
+                "access": {"read": ["/etc/hyprnux/droplets"], "write": ["~/.local/state/x"]}
+            }),
+            json!([
+                {"type": "list", "source": "provider:droplets", "key": "detected",
+                 "onShow": "copy-id",
+                 "itemActions": [{"id": "copy-id", "label": "C"},
+                                 {"id": "set-source", "label": "S", "confirm": {}},
+                                 {"id": "unlisted", "label": "U"}]}
+            ]),
+        ));
+        assert_eq!(
+            refs(&caps),
+            [
+                "source:provider:droplets Exec/ReadOnly []",
+                "source:provider:droplets/copy-id Exec/ReadOnly []",
+                "source:provider:droplets/reload Exec/User []",
+                "source:provider:droplets/set-source Exec/User []",
+            ]
+        );
+        assert_eq!(caps.class, Class::User);
+        assert_eq!(caps.requires, ["live-source@1", "providers@1"]);
+        // `access` derives nothing, not even a write.
+        assert!(caps.writes.is_empty());
+        let only_read = extract(&live_page(
+            json!({"actions": {"copy-id": "readOnly"}}),
+            json!([]),
+        ));
+        assert_eq!(only_read.class, Class::ReadOnly);
+    }
+
+    #[test]
+    fn a_root_or_system_live_action_shows_its_class_and_is_refused_by_the_check() {
+        for (class, shown, page_class) in [
+            ("root", "Root/Root", Class::Root),
+            ("system", "System/System", Class::System),
+            ("banana", "Root/Root", Class::Root),
+        ] {
+            let live = json!({"actions": {"danger": class}});
+            let caps = extract(&live_page(live.clone(), json!([])));
+            assert_eq!(
+                refs(&caps),
+                [
+                    "source:provider:droplets Exec/ReadOnly []".to_owned(),
+                    format!("source:provider:droplets/danger {shown} []"),
+                ],
+                "{class}"
+            );
+            assert_eq!(caps.class, page_class, "{class}");
+            assert_eq!(
+                check_live_declaration("droplets", &json!({"live": live})),
+                Err(LiveDeclError::ActionClass {
+                    provider: "droplets".to_owned(),
+                    action: "danger".to_owned(),
+                    class: class.to_owned(),
+                }),
+                "{class}"
+            );
+        }
+        let number = check_live_declaration("p", &json!({"live": {"actions": {"x": 3}}}));
+        assert_eq!(
+            number,
+            Err(LiveDeclError::ActionClass {
+                provider: "p".to_owned(),
+                action: "x".to_owned(),
+                class: "3".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn the_live_check_accepts_a_good_declaration() {
+        let provider =
+            |live: Value| json!({"exec": "p", "sha256": "ab", "protocol": 1, "live": live});
+        for live in [
+            json!({}),
+            json!({"actions": {}}),
+            json!({"actions": {"copy-id": "readOnly", "set.source": "user", "reload": null}}),
+            json!({"actions": {"a": "user"}, "access": {"read": ["/etc/x"]}}),
+        ] {
+            assert_eq!(check_live_declaration("droplets", &provider(live)), Ok(()));
+        }
+        // No `live`: a format provider, whatever its id.
+        assert_eq!(
+            check_live_declaration("Any Id", &json!({"exec": "p"})),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_live_check_refuses_an_invalid_id_or_shape() {
+        let live = json!({"live": {"actions": {"go": "user"}}});
+        let long = "a".repeat(33);
+        for id in ["", "Droplets", "9a", "-a", "a_b", "a b", "é", long.as_str()] {
+            assert!(!is_provider_id(id), "{id}");
+            assert_eq!(
+                check_live_declaration(id, &live),
+                Err(LiveDeclError::ProviderId(id.to_owned())),
+                "{id}"
+            );
+        }
+        let longest = "a".repeat(32);
+        for id in ["a", "droplets", "a-1", "a--b", longest.as_str()] {
+            assert!(is_provider_id(id), "{id}");
+            assert_eq!(check_live_declaration(id, &live), Ok(()), "{id}");
+        }
+        for action in ["", "Copy", "9x", "a b", "a.", "a/b", "@id"] {
+            assert_eq!(
+                check_live_declaration("p", &json!({"live": {"actions": {action: "user"}}})),
+                Err(LiveDeclError::ActionId {
+                    provider: "p".to_owned(),
+                    action: action.to_owned(),
+                }),
+                "{action:?}"
+            );
+        }
+        for not_object in [json!(5), json!(null), json!("x"), json!([])] {
+            assert_eq!(
+                check_live_declaration("p", &json!({"live": not_object})),
+                Err(LiveDeclError::NotAnObject {
+                    provider: "p".to_owned()
+                })
+            );
+            assert_eq!(
+                check_live_declaration("p", &json!({"live": {"actions": not_object}})),
+                Err(LiveDeclError::ActionsNotAnObject {
+                    provider: "p".to_owned()
+                })
+            );
+        }
     }
 
     #[test]

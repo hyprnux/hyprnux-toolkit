@@ -1505,6 +1505,84 @@
         ]
       },
       "name": "a dropdown listing its own provider's choices requires provider-choices"
+    },
+    {
+      "capabilities": {
+        "class": "user",
+        "items": [
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:provider:droplets",
+            "right": "exec"
+          },
+          {
+            "class": "readOnly",
+            "flags": [],
+            "ref": "source:provider:droplets/copy-id",
+            "right": "exec"
+          },
+          {
+            "class": "user",
+            "flags": [],
+            "ref": "source:provider:droplets/set-source",
+            "right": "exec"
+          }
+        ],
+        "requires": [
+          "live-source@1",
+          "providers@1"
+        ],
+        "writes": []
+      },
+      "manifest": {
+        "app": "com.example.d",
+        "id": "d",
+        "providers": {
+          "droplets": {
+            "exec": "provider/p",
+            "live": {
+              "access": {
+                "read": [
+                  "/etc/hyprnux/droplets"
+                ],
+                "write": [
+                  "~/.local/state/hyprnux-droplet"
+                ]
+              },
+              "actions": {
+                "copy-id": "readOnly",
+                "set-source": "user"
+              }
+            },
+            "protocol": 1,
+            "sha256": "0"
+          }
+        },
+        "schemaVersion": 1,
+        "sections": [
+          {
+            "controls": [
+              {
+                "itemActions": [
+                  {
+                    "id": "copy-id",
+                    "label": "C"
+                  },
+                  {
+                    "id": "set-source",
+                    "label": "S"
+                  }
+                ],
+                "key": "detected",
+                "source": "provider:droplets",
+                "type": "list"
+              }
+            ]
+          }
+        ]
+      },
+      "name": "a live provider declaration: the source and each action with its class"
     }
   ]
 }
