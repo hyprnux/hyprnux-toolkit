@@ -1,0 +1,22 @@
+[package]
+name = "hyprnux-settings-provider"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Hyprnux Team"]
+description = "The external provider protocol v1 of the Hyprnux settings standard: JSON lines framing, messages, errors and a provider-side loop, without process or file I/O"
+publish = false
+
+# No process, no file, no clock, no environment: the codec reads from and
+# writes to the `BufRead`/`Write` it is given. Settings drives a provider
+# with it (`provider_external`), and a provider written in Rust answers with
+# its `serve` loop. Every dependency is already in Settings' lockfile.
+[dependencies]
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+# File content travels as base64 (RFC 4648, standard alphabet, padded).
+base64 = "0.22"
+thiserror = "2"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

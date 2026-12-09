@@ -6,7 +6,7 @@ This repository holds code only. The recipes that build its packages live in the
 
 ## What it holds
 
-- Crates: `hyprnux-appearance`, `hyprnux-desktop-sync`, `hyprnux-font-scan`, `hyprnux-i18n`, `hyprnux-icons`, `hyprnux-keylabels`, `hyprnux-palette`, `hyprnux-policy`, `hyprnux-rootfs`, `hyprnux-settings-attest`, `xdg-desktop-portal-hyprnux`, and `hyprnux-ui`, the iced toolkit, with its vendored `iced_wgpu` renderer.
+- Crates: `hyprnux-appearance`, `hyprnux-desktop-sync`, `hyprnux-font-scan`, `hyprnux-i18n`, `hyprnux-icons`, `hyprnux-keylabels`, `hyprnux-palette`, `hyprnux-policy`, `hyprnux-rootfs`, `hyprnux-settings-attest`, `hyprnux-settings-provider`, `xdg-desktop-portal-hyprnux`, and `hyprnux-ui`, the iced toolkit, with its vendored `iced_wgpu` renderer.
 - Theme and font files: `hyprnux-cursors`, `hyprnux-fonts`, `hyprnux-gtk-theme` and `hyprnux-qt-style`.
 - `tools/design-tokens`: writes the design tokens of `hyprnux-ui` to a JSON file for the shell.
 

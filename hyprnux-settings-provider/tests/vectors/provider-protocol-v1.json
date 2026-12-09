@@ -1,0 +1,98 @@
+{
+  "about": "Protocol vectors of the external provider protocol v1 (spec 8.4, the provider protocol of the standard). Each table is read by tests/vectors.rs. A line is the exact text on the wire, its newline left out. A fault names what breaks the protocol (the whole batch fails with internal): lineTooLong, truncated, notUtf8, notJson, notObject, shape, bytes.",
+  "requests": [
+    {
+      "name": "hello, the spec's example",
+      "id": 0,
+      "call": {"op": "hello", "engine": "hyprnux-settings/0.9.0"},
+      "line": "{\"hyprnuxProvider\":1,\"id\":0,\"op\":\"hello\",\"params\":{\"engine\":\"hyprnux-settings/0.9.0\",\"protocols\":[1]}}"
+    },
+    {
+      "name": "apply, the spec's example",
+      "id": 1,
+      "call": {"op": "apply", "format": "myfmt", "options": {}, "bytes": "key=1\n", "edits": [{"key": "key", "value": 2}]},
+      "line": "{\"hyprnuxProvider\":1,\"id\":1,\"op\":\"apply\",\"params\":{\"bytes\":\"a2V5PTEK\",\"edits\":[{\"key\":\"key\",\"value\":2}],\"format\":\"myfmt\",\"options\":{}}}"
+    },
+    {
+      "name": "accepts of a file that does not exist: bytes null",
+      "id": 7,
+      "call": {"op": "accepts", "format": "myfmt", "options": {"x": [1]}, "bytes": null},
+      "line": "{\"hyprnuxProvider\":1,\"id\":7,\"op\":\"accepts\",\"params\":{\"bytes\":null,\"format\":\"myfmt\",\"options\":{\"x\":[1]}}}"
+    },
+    {
+      "name": "get of two keys, one with a dot and a space",
+      "id": 2,
+      "call": {"op": "get", "format": "myfmt", "options": {}, "bytes": "", "keys": ["a", "monitor.desc:Foo. Bar"]},
+      "line": "{\"hyprnuxProvider\":1,\"id\":2,\"op\":\"get\",\"params\":{\"bytes\":\"\",\"format\":\"myfmt\",\"keys\":[\"a\",\"monitor.desc:Foo. Bar\"],\"options\":{}}}"
+    },
+    {
+      "name": "list",
+      "id": 3,
+      "call": {"op": "list", "format": "myfmt", "options": {}, "bytes": "a=1\n"},
+      "line": "{\"hyprnuxProvider\":1,\"id\":3,\"op\":\"list\",\"params\":{\"bytes\":\"YT0xCg==\",\"format\":\"myfmt\",\"options\":{}}}"
+    },
+    {
+      "name": "apply with a delete: its keys sorted, delete before key",
+      "id": 4,
+      "call": {"op": "apply", "format": "myfmt", "options": {}, "bytes": null, "edits": [{"key": "b", "delete": true}, {"key": "a", "value": {"z": 1, "y": null}}]},
+      "line": "{\"hyprnuxProvider\":1,\"id\":4,\"op\":\"apply\",\"params\":{\"bytes\":null,\"edits\":[{\"delete\":true,\"key\":\"b\"},{\"key\":\"a\",\"value\":{\"y\":null,\"z\":1}}],\"format\":\"myfmt\",\"options\":{}}}"
+    }
+  ],
+  "refusedCalls": [
+    {"name": "an apply without edits", "call": {"op": "apply", "format": "myfmt", "options": {}, "bytes": null, "edits": []}, "fault": "shape"},
+    {"name": "a key with a newline", "call": {"op": "get", "format": "myfmt", "options": {}, "bytes": null, "keys": ["a\nb"]}, "fault": "shape"},
+    {"name": "an empty key", "call": {"op": "apply", "format": "myfmt", "options": {}, "bytes": null, "edits": [{"key": "", "value": 1}]}, "fault": "shape"},
+    {"name": "a file over 1 MiB is never sent", "call": {"op": "accepts", "format": "myfmt", "options": {}, "bytesOfSize": 1048577}, "fault": "bytes"}
+  ],
+  "answers": [
+    {"name": "a result", "line": "{\"id\":1,\"result\":{\"bytes\":\"a2V5PTIK\"}}", "expect": {"id": 1, "result": {"bytes": "a2V5PTIK"}}},
+    {"name": "unknown answer fields are ignored", "line": "{\"id\":2,\"result\":{\"ok\":true},\"x-trace\":\"abc\",\"later\":1}", "expect": {"id": 2, "result": {"ok": true}}},
+    {"name": "an error with a key", "line": "{\"id\":3,\"error\":{\"code\":\"key.unknown\",\"message\":\"no such key\",\"key\":\"a.b\"}}", "expect": {"id": 3, "error": {"code": "key.unknown", "message": "no such key", "key": "a.b"}}},
+    {"name": "an error of every code", "line": "{\"id\":4,\"error\":{\"code\":\"protocol.unsupported\",\"message\":\"m\"}}", "expect": {"id": 4, "error": {"code": "protocol.unsupported", "message": "m"}}},
+    {"name": "a code version 1 does not list reads as internal", "line": "{\"id\":5,\"error\":{\"code\":\"disk.full\",\"message\":\"m\"}}", "expect": {"id": 5, "error": {"code": "internal", "message": "disk.full: m"}}},
+    {"name": "both result and error", "line": "{\"id\":1,\"result\":{},\"error\":{\"code\":\"internal\",\"message\":\"m\"}}", "fault": "shape"},
+    {"name": "neither result nor error", "line": "{\"id\":1}", "fault": "shape"},
+    {"name": "no id", "line": "{\"result\":{}}", "fault": "shape"},
+    {"name": "a string id", "line": "{\"id\":\"1\",\"result\":{}}", "fault": "shape"},
+    {"name": "a negative id", "line": "{\"id\":-1,\"result\":{}}", "fault": "shape"},
+    {"name": "a result that is not an object", "line": "{\"id\":1,\"result\":[1]}", "fault": "shape"},
+    {"name": "an error without a message", "line": "{\"id\":1,\"error\":{\"code\":\"internal\"}}", "fault": "shape"},
+    {"name": "an error key that is not a key", "line": "{\"id\":1,\"error\":{\"code\":\"key.invalid\",\"message\":\"m\",\"key\":\"\"}}", "fault": "shape"}
+  ],
+  "hello": [
+    {"name": "the spec's example", "format": "myfmt", "result": {"formats": ["myfmt"], "name": "myfmt", "ops": ["accepts", "get", "list", "apply"], "preservesComments": true, "protocol": 1, "version": "1.0.0"}, "expect": "ok"},
+    {"name": "list is optional, unknown fields and ops ignored", "format": "myfmt", "result": {"formats": ["other", "myfmt"], "name": "n", "ops": ["apply", "get", "accepts", "x-batch"], "preservesComments": false, "protocol": 1, "version": "2", "x-vendor": {}}, "expect": "ok"},
+    {"name": "another protocol", "format": "myfmt", "result": {"formats": ["myfmt"], "name": "n", "ops": ["accepts", "get", "apply"], "preservesComments": true, "protocol": 2, "version": "1"}, "expect": "protocol"},
+    {"name": "the declared format missing", "format": "myfmt", "result": {"formats": ["yourfmt"], "name": "n", "ops": ["accepts", "get", "apply"], "preservesComments": true, "protocol": 1, "version": "1"}, "expect": "format"},
+    {"name": "no accepts", "format": "myfmt", "result": {"formats": ["myfmt"], "name": "n", "ops": ["get", "apply"], "preservesComments": true, "protocol": 1, "version": "1"}, "expect": "op:accepts"},
+    {"name": "no apply", "format": "myfmt", "result": {"formats": ["myfmt"], "name": "n", "ops": ["accepts", "get", "list"], "preservesComments": true, "protocol": 1, "version": "1"}, "expect": "op:apply"},
+    {"name": "preservesComments missing", "format": "myfmt", "result": {"formats": ["myfmt"], "name": "n", "ops": ["accepts", "get", "apply"], "protocol": 1, "version": "1"}, "expect": "fault"},
+    {"name": "a format that is not a string", "format": "myfmt", "result": {"formats": [1], "name": "n", "ops": ["accepts", "get", "apply"], "preservesComments": true, "protocol": 1, "version": "1"}, "expect": "fault"}
+  ],
+  "results": [
+    {"name": "accepts ok", "op": "accepts", "result": {"ok": true}, "expect": {"ok": true}},
+    {"name": "accepts refused with a reason", "op": "accepts", "result": {"ok": false, "reason": "a section it can't read"}, "expect": {"ok": false, "reason": "a section it can't read"}},
+    {"name": "accepts without ok", "op": "accepts", "result": {"reason": "r"}, "fault": "shape"},
+    {"name": "get: null is absent", "op": "get", "keys": ["port", "name"], "result": {"values": {"port": "8080", "name": null}}, "expect": {"port": "8080", "name": null}},
+    {"name": "get: a key not asked for is left out", "op": "get", "keys": ["a"], "result": {"values": {"a": [1, 2], "b": 3}}, "expect": {"a": [1, 2]}},
+    {"name": "get: a requested key missing", "op": "get", "keys": ["a", "b"], "result": {"values": {"a": 1}}, "fault": "shape"},
+    {"name": "list", "op": "list", "result": {"keys": ["a", "b.c"]}, "expect": ["a", "b.c"]},
+    {"name": "list: a key twice", "op": "list", "result": {"keys": ["a", "a"]}, "fault": "shape"},
+    {"name": "list: not a key", "op": "list", "result": {"keys": ["a\u0001"]}, "fault": "shape"},
+    {"name": "apply: new bytes", "op": "apply", "result": {"bytes": "a2V5PTIK", "x-took": 3}, "expect": "key=2\n"},
+    {"name": "apply: empty content", "op": "apply", "result": {"bytes": ""}, "expect": ""},
+    {"name": "apply: null bytes", "op": "apply", "result": {"bytes": null}, "fault": "shape"},
+    {"name": "apply: unpadded base64", "op": "apply", "result": {"bytes": "a2V5PTIK="}, "fault": "bytes"},
+    {"name": "apply: URL-safe alphabet", "op": "apply", "result": {"bytes": "-_8="}, "fault": "bytes"}
+  ],
+  "framing": [
+    {"name": "two lines then the end", "input": "{\"id\":0,\"result\":{}}\n{\"id\":1,\"result\":{}}\n", "limit": 64, "expect": [{"id": 0, "result": {}}, {"id": 1, "result": {}}, "end"]},
+    {"name": "a last line without its newline", "input": "{\"id\":0,\"result\":{}}", "limit": 64, "expect": ["truncated"]},
+    {"name": "an array line", "input": "[]\n", "limit": 64, "expect": ["notObject"]},
+    {"name": "an empty line", "input": "\n", "limit": 64, "expect": ["notJson"]},
+    {"name": "two objects on one line", "input": "{}{}\n", "limit": 64, "expect": ["notJson"]},
+    {"name": "a line at its limit", "input": "{\"a\":\"xxxx\"}\n", "limit": 12, "expect": [{"a": "xxxx"}, "end"]},
+    {"name": "a line one byte over", "input": "{\"a\":\"xxxx\"}\n", "limit": 11, "expect": ["lineTooLong"]},
+    {"name": "an answer after a good one is still read in order", "input": "{\"id\":0,\"result\":{}}\n{\"id\":", "limit": 64, "expect": [{"id": 0, "result": {}}, "truncated"]}
+  ]
+}
