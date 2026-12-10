@@ -100,11 +100,16 @@ per key with the first-listed backend winning, and every backend's
 ## ScreenCast relay
 
 A second daemon, `xdg-desktop-portal-hyprnux-screencast`, relays
-`org.freedesktop.impl.portal.ScreenCast` to the real backend (xdph) and may
-replay a choice the user already made, so the picker does not show twice for
-one share or for an app the user asked to remember. It is not routed to: no
-`.portal` file ships, and nothing calls it until `portals.conf` names it. What
-it keeps, where, who can reach it and how to wire it in:
+`org.freedesktop.impl.portal.ScreenCast` to the real backend (xdph). It replays
+the choice the user made a few seconds ago, so the picker does not show twice
+for one share, and it remembers what an app was last shared with (a monitor's
+name, a window class, no restore data, no token) so a picker can preselect it.
+It never skips the picker for an app whose identity anyone can forge: a host
+app is asked again after those few seconds, "remember" or not. Its own
+interface is served only to the shell, the Settings app and our picker
+launcher. It is not routed to: no `.portal` file ships, and nothing calls it
+until `portals.conf` names it. What it keeps, where, who can reach it, the
+options not taken and how to wire it in:
 [docs/screencast-relay.md](docs/screencast-relay.md).
 
 ## Testing
@@ -120,4 +125,7 @@ session bus. It needs `dbus-daemon` installed. To run the daemon by hand, do
 it under `dbus-run-session`, never on your live session bus.
 
 `tests/screencast_relay.rs` does the same for the relay, between a fake portal
-frontend and a fake backend, with its own state and data folders.
+frontend and a fake backend, with its own state and data folders. It needs a
+debug build (the default of `cargo test`): the relay's control interface only
+serves a closed list of programs, and a debug build alone reads one more from
+an environment variable so the test program can call it.

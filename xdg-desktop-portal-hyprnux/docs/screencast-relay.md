@@ -7,8 +7,15 @@ audience: contributor
 
 `xdg-desktop-portal-hyprnux-screencast` sits between the portal frontend and
 the real ScreenCast backend (xdph, `org.freedesktop.impl.portal.desktop.hyprland`).
-It forwards every call and, in two cases, answers a question the user already
-answered, so the picker is not shown again.
+It forwards every call. In one case it answers a question the user answered a
+moment ago, so the picker does not show twice for one share. It also keeps what
+an app was last shared with, as a preference a picker can preselect: never as a
+permission.
+
+The principle behind every choice below: **a name an app can forge must never
+make the consent disappear.** The picker is the consent. A host app's
+`app_id` is a string anyone can pick (see [Identity](#identity)), so it is
+never enough to skip the picker, except for the few seconds of one gesture.
 
 **Nothing activates it.** This package ships the binary, a D-Bus service file
 and a systemd user unit for it, but no `.portal` file and no `portals.conf`.
@@ -40,32 +47,70 @@ the session calls a `session_handle` (Session), both under
   close it;
 - calls xdph with the same paths and arguments (a different peer, so the
   paths do not clash) and returns its answer, errors included: the error name
-  and message are passed through unchanged.
+  and message are passed through unchanged, with one exception: a `Start`
+  answer never carries more persistence than the app asked for (see
+  [Decisions](#decisions)).
 
 The video does not pass through the relay or the backend: `Start` returns
 PipeWire node ids, and the app opens them itself.
 
+## Identity
+
+What a backend is told, in xdg-desktop-portal 1.22.1 (`src/screen-cast.c`): the
+request handle, the session handle, the app id string
+(`xdp_app_info_get_id`) and the options. The options of `SelectSources` are
+reduced to `types`, `multiple`, `cursor_mode`, `restore_token` (turned into
+`restore_data`) and `persist_mode`; those of `Start` are empty. **No flag says
+whether the caller is sandboxed**, so the relay cannot tell a verified id
+from a claimed one.
+
+- A Flatpak app's id is read from its `/.flatpak-info` by the frontend. It
+  cannot be chosen by the app.
+- A host app's id comes from `get_app_from_pid()` in
+  `src/xdp-app-info-host.c`: the name of the caller's systemd unit when it
+  starts with `app-` and an `<id>.desktop` exists. The same file says, in
+  `maybe_get_pidfd_from_pid()`, "There are no security guarantees for host
+  apps". A process can run under a unit name of its choosing, and the children
+  of an app inherit its unit.
+
+Apps launched from our dock, launcher, bar or notifications get a non-empty
+`app_id` when a desktop file of that id exists: the shell's launcher helper
+starts them in `app-hyprnux-<id>-<random>.scope`
+(`packages/hyprnux-launcher-helper/src/launch.rs`). Apps started by a
+compositor `exec`, a keybind or a terminal do not run in an `app-` unit of
+their own and have an empty id.
+
 ## Decisions
 
-All in `src/screencast/decision.rs`, pure, no D-Bus, tested as a table.
+All in `src/screencast/decision.rs`, pure, no D-Bus, tested as a table. There
+are two memories, both keyed by the app id the frontend gives:
+
+- **the same gesture**, in the relay's memory only, for 5 seconds;
+- **the preference**, on disk: what the user chose last time with "remember"
+  on. It holds no restore data. It is handed to a picker for preselection and
+  never replayed.
 
 | Situation | Result |
 |-----------|--------|
-| empty `app_id`, or one that is not a plain desktop file id (`[A-Za-z0-9._+-]`, 255 bytes at most, no leading dot) | never replayed, never learned |
+| empty `app_id`, or one that is not a plain desktop file id (`[A-Za-z0-9._+-]`, 255 bytes at most, no leading dot) | the picker shows; nothing is replayed or learned |
 | the app sends `restore_data` itself | forwarded untouched, nothing learned |
-| `types` or `multiple` differ from the question the choice answered, or are malformed | the picker shows |
-| a same-app session opens less than 5 s after the user's choice | (a) the choice is replayed to xdph, its restore data in `SelectSources`, `persist_mode` 2 |
-| xdph returned `restore_data` with `persist_mode` 2 (the user asked to remember) | (b) kept for that app, replayed until revoked |
-| xdph refuses or the user cancels a replayed `Start` | the app's entries are erased, the picker shows next time |
-| the user cancels a fresh choice | never memorized |
-| xdph does not answer (gone, no reply) | the error is returned as it is, nothing is memorized, nothing is erased |
+| `types` or `multiple` differ from the question the last choice answered, or are malformed | the picker shows |
+| a same-app session opens less than 5 s after the user's choice, same question | the choice is replayed to xdph from memory (its restore data in `SelectSources`, `persist_mode` 2): no picker |
+| any other request of a host app (after 5 s, after a restart, any other time) | the picker shows, whatever the preference says |
+| the user chose with "remember" on | the preference is written (kind, output or window class, readable name, date) |
+| the user chose with "remember" off | the preference is erased |
+| xdph refuses or the user cancels a replayed `Start` | the same-gesture memory is erased; the preference stays |
+| the user cancels a fresh choice, or xdph refuses it | nothing is learned, nothing is erased |
+| xdph does not answer (gone, no reply) | the error is returned as it is, nothing is learned, nothing is erased |
 
 Only one stream of one known source type that was among the types asked is
-ever kept. A replay never promises the app more persistence than the app asked:
-without `persist_mode` the restore data and persist mode are removed from the
-answer.
+ever remembered. A `Start` answer never promises the app more persistence than
+the app asked, whoever chose: without `persist_mode` the `restore_data` and
+`persist_mode` are removed from the answer; with a mode lower than xdph's, the
+mode is brought down. The restore data xdph hands back after "remember" is for
+the relay to read, not for an app that did not ask for it.
 
-### The bound of (a)
+### The bound of the same gesture
 
 5 seconds (`GESTURE_WINDOW`), counted on the monotonic clock from the user's
 choice. A replay does not extend it and an open session does not either. The
@@ -74,31 +119,47 @@ must not let another tab in without a question. Chrome and Electron open two
 or three sessions within a second of one share, which is what the window is
 for. There is no timer: the age is compared when a request arrives.
 
-Limits that matter:
+Can the relay ask xdph for restore data on its own, to replay the gesture even
+when the user did not tick "remember"? No. In xdph v1.5.0
+(`src/portals/Screencopy.cpp`) `onSelectSources` reads `restore_data` and
+`persist_mode`, but `persist_mode` is only stored and logged, never consulted
+again. `onStart` adds `restore_data` and `persist_mode` 2 to its answer only
+if the session's `allowToken` is set, and `parsePickerSelection`
+(`src/shared/ScreencopyShared.cpp`) sets it when the picker prints the flag
+`r`, or `onSelectSources` when it was given valid restore data. So whether
+restore data exists is the picker's "remember" flag and nothing the relay can
+request. The consequence stays: the same-gesture replay only works when xdph
+handed back restore data, that is when the user ticked "remember" (or xdph's
+configuration turns the flag on by default). Without it, nothing is replayed
+and each of an app's sessions shows the picker.
 
-- xdph returns `restore_data` only when the picker's remember flag is set,
-  and then with `persist_mode` 2. So with the stock xdph picker (a) is not
-  reached on its own: a choice without "remember" leaves nothing to replay.
-  (a) works as soon as the backend hands back restore data with another mode
-  (the tests use a fake backend that does).
-- Sessions of one app that start before the first one's `Start` completed are
-  not serialized: each of them shows the picker.
+Sessions of one app that start before the first one's `Start` completed are
+not serialized: each of them shows the picker.
 
 ## What is retained, and where
 
 `$XDG_STATE_HOME/hyprnux/screencast-relay.json` (usually
-`~/.local/state/hyprnux/`), format version 1, written only for (b):
+`~/.local/state/hyprnux/`), format version 2, written only for a choice made
+with "remember" on:
 
 ```
-app_id, asked_types, asked_multiple, target_type, target_name (readable),
-saved_at, provider, provider_version, data (the backend's opaque restore
-payload, hex)
+app_id, target_type (1 monitor, 2 window), target_output (a monitor's name),
+target_class (a window's class), target_name (readable), saved_at
 ```
 
-No image, no window content, no PipeWire id. The (a) memory lives in the
-relay's process only and is never written. The relay logs on stderr (the
-user's journal) each replay, with its source and the app id, and each file it
-does not read or cannot write.
+That is all the disk holds. **No restore data, no token, no window handle, no
+window title, no image, no PipeWire id.** xdph's restore payload carries no
+window title (its keys are `output`, `geometry`, `workspace`, `windowHandle`,
+`windowClass`, `timeIssued`, `token`, `withCursor`), so a window is
+preselected by class. A file of the first format (which kept restore data) is
+read as nothing and is replaced by the next write. The same-gesture memory,
+with its restore data, lives in the relay's process only, for 5 seconds, and is
+never written or handed to anyone.
+
+The relay logs on stderr (the user's journal) each replay and each file it
+does not read or cannot write. A replay line does not name the app; set
+`HYPRNUX_SCREENCAST_DEBUG=1` in the relay's environment to add the app id (and
+the program of a refused control call).
 
 - The folder is created `0700`, the file `0600`, written to a temporary file
   next to it, synced, and renamed over the old one.
@@ -107,63 +168,128 @@ does not read or cannot write.
   other-accessible and the folder is not group- or other-writable. Anything
   else (damaged, too big, another version, a bad entry) means nothing, or
   only that entry, is remembered; the relay never fails on it.
-- Bounds: 64 apps (the newest win), 256 KiB for the file, 1 KiB of restore
-  payload, 64 bytes for the provider name, 128 for the target name, 255 for
-  the app id.
+- Bounds: 64 apps (the newest win), 256 KiB for the file, 128 bytes for each
+  of the output, the class and the name, 255 for the app id.
 
-## Who can read or write
+## The relay's own interface
 
-- The file: every process of this user. The mode keeps other users out; it
-  does nothing against the user's own processes.
-- The relay's own interface, on the same bus name and object,
-  `org.freedesktop.impl.portal.desktop.hyprnux.ScreenCastRelay`: any process
-  of the session on the bus. It cannot hand out a capture, a token or restore
-  data; it can only list and forget.
+`org.freedesktop.impl.portal.desktop.hyprnux.ScreenCastRelay`, on the same bus
+name and object, for a picker and a settings page:
 
 | Method | Returns |
 |--------|---------|
-| `PendingRequests()` | `a(sssb)`: `app_id`, readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether remembering is allowed for that id |
-| `RememberedApps()` | `a(sssusx)`: `app_id`, name, icon, source type, target name, saved at (unix seconds) |
-| `Revoke(s)` | `b`: whether there was a remembered choice; also forgets the same-gesture memory |
-| `RevokeAll()` | `u`: how many remembered choices went |
+| `PendingRequests()` | `a(sssbusssx)`: `app_id`, readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether a preference may be kept for that id, then the preference the relay holds for that app: kind (`0` and empty texts when none), output, window class, readable name, date (unix seconds) |
+| `RememberedApps()` | `a(sssusssx)`: `app_id`, name, icon, kind, output, window class, readable name, saved at (unix seconds) |
+| `Revoke(s)` | `b`: whether there was a preference; also forgets the same-gesture memory |
+| `RevokeAll()` | `u`: how many preferences went |
 | property `version` | `u` = 1 |
+
+No reply carries restore data or a token: the relay does not keep any on disk
+and never hands out the one in memory.
+
+### Who may call it
+
+Not every process of the session. For each call the relay asks the bus for the
+credentials of the caller's connection (`GetConnectionCredentials`: user id and
+process id) and serves it only if the user id is the relay's own **and**
+`/proc/<pid>/exe` is one of a closed list of constants
+(`src/screencast/caller.rs`):
+
+| Program | Why |
+|---------|-----|
+| `/usr/bin/quickshell` | the shell (`hyprnux-shell.service`) |
+| `/usr/bin/hyprnux-settings` | the Settings app |
+| `/usr/lib/hyprnux/hyprnux-screencast-picker` | the launcher of our picker (nothing installs it yet; this is its place) |
+
+Anyone else gets `AccessDenied`, whatever they ask. Debug builds (never release
+builds: the code is compiled out) read one more path from
+`HYPRNUX_SCREENCAST_TEST_CALLER_EXE`, so the test program can call; the test
+suite needs a debug build for that reason.
+
+What this is worth, honestly: **a reduction of surface, not a security
+boundary.** A process of the same user can start `quickshell` with a
+configuration of its own (it runs whatever QML it is given) or inject code
+into a running one, and then it passes. Credentials are read when the call
+arrives; a process id can be reused, and a process can `exec` a listed program
+after connecting. The check keeps out the ordinary case: a script, a helper of
+a browser extension, a compromised app that merely finds the bus name and
+calls it.
+
+What an attacker who gets through gains at worst: the list of apps and what
+they were last shared with (a monitor name or a window class), the ability to
+make the picker show again (`Revoke`), and the ability to see which app is
+being asked right now. A preselection the picker displays is a hint the user
+still has to validate: nothing in the relay turns a preference into a capture.
+Nothing it returns is a token.
 
 ## What a hostile process of the session gains
 
 Compared with what it can already do as the same user:
 
-- Reading the file: nothing it cannot read already, and it holds no image;
-  the restore data only means something to xdph on a request that the portal
-  frontend vouches for with an app id.
-- Writing the file or forging a remembered entry: the relay reads the file
-  only at start, so this needs a restart to take effect, and then only lets
-  that app id obtain the named target without a question. A process that
-  can do so can already use the compositor's own screen-capture protocols.
-- Calling `Revoke` or `RevokeAll`: makes the picker show again. This is a
-  nuisance, not a gain.
-- Claiming an app id: the frontend derives the host `app_id` from the
-  caller's systemd unit name (`app-...scope`) and says itself that there is no
-  security guarantee for host apps; a process that runs under a unit name of
-  its choosing, or a child of the app, inherits the id and with it the
-  remembered choice. This is the one real change the relay makes: it widens a
-  host app's id from "labels the picker" to "can skip the picker". It is
-  only as strong as the id. Sandboxed (Flatpak) apps get a verified id.
+- Reading the file: the apps and the monitor names or window classes they
+  were last shared with. No restore data, no token, no image.
+- Writing the file or forging a preference: the relay reads the file only at
+  start, and a preference only ever preselects an entry in a picker the user
+  confirms. It cannot skip the picker.
+- Calling `Revoke` or `RevokeAll`: makes the preselection go away. A nuisance,
+  not a gain. This is limited by the [caller check](#who-may-call-it).
+- Claiming an app id: a process that runs under a unit name of its choosing, or
+  a child of an app, inherits that id. With this relay that earns it a
+  preselection at most, and a request within 5 seconds of the same app's
+  choice: the same gesture, for the same question, for what the user just
+  picked. It does not earn the picker's absence at any other time.
 - Calling the relay's ScreenCast methods directly: refused (not the
   frontend).
-
-Apps launched from our dock, launcher, bar or notifications get a
-non-empty `app_id` when a desktop file of that id exists: the shell's launcher
-helper starts them in `app-hyprnux-<id>-<random>.scope`
-(`packages/hyprnux-launcher-helper/src/launch.rs`). Apps started by a
-compositor `exec`, a keybind or a terminal do not run in an `app-` unit of
-their own and have an empty id: they get the picker every time.
 
 ## Revocation
 
 `Revoke(app_id)`, `RevokeAll()`, or delete the file and restart the relay.
 Editing the file while the relay runs has no effect, and the relay's next
-write replaces it. Revoking does not touch the portal's own permission store
-(the `restore_token` side), which is the frontend's.
+write replaces it. **Revoking does not clear the portal frontend's own
+permission store** (the `restore_token` side, held by xdg-desktop-portal in its
+permission store), which is the frontend's: an app that was given a token for
+that store can still present it. The relay never hands out such a token for a
+choice the app did not ask to persist.
+
+## How the picker says "remember"
+
+The relay is not told "remember" by the picker. It learns it from the backend:
+xdph (v1.5.0) puts `restore_data` with `persist_mode` 2 in the `Start` answer
+only when the picker printed the remember flag `r`. So, in `finish_start`:
+
+- restore data with mode 2 in the answer: "remember" is on, the preference is
+  written;
+- no restore data, or a lower mode: it is off, the preference is erased;
+- a cancel, a refusal or no answer: nothing changes.
+
+No extra D-Bus call is needed. A picker of ours that wants to preselect what
+was chosen last time calls `PendingRequests()` (xdph asks at `SelectSources`,
+so the request is listed from then on, and again during `Start`), reads the
+preference of the asking app and preselects it. A replayed request is never
+listed: it shows no picker. The stock xdph picker does not ask the relay and
+preselects nothing.
+
+## Options not taken
+
+- **Silent replay for a host app, on a stored "remember".** Rejected: the app
+  id is forgeable (see [Identity](#identity)), so any process able to name
+  itself like a remembered app would get the capture without a question. The
+  relay keeps a preference instead and the picker always shows.
+- **Keeping restore data on disk for apps with a verified identity (Flatpak).**
+  Not taken: the backend only receives the app id string, no sandbox flag, and
+  no way to re-derive one from the handle path or the bus credentials was
+  proven without a real Flatpak. Restore data is therefore not stored at all,
+  for any app. If a verified-identity signal reaches the backend one day, this
+  is the place to reopen.
+- **The relay asking xdph for persistence by itself.** Not possible (see [the
+  bound of the same gesture](#the-bound-of-the-same-gesture)): xdph ignores
+  `persist_mode`.
+- **The control interface open to the whole session.** Rejected: any process
+  on the bus could list the apps and what they share, and revoke them. The
+  caller check is a reduction of surface (see [Who may call
+  it](#who-may-call-it)), and what the interface does is small on purpose.
+- **A window title in the preference.** xdph's restore payload does not carry
+  one; the class is what exists.
 
 ## Hook-up
 
@@ -186,18 +312,24 @@ What it takes to put the relay in the path, none of it done here:
    the `.service` file in `/usr/share/dbus-1/services/` and the unit in
    `/usr/lib/systemd/user/`. xdph keeps its own `.portal` and is started by
    D-Bus activation when the relay first calls it.
-4. A picker of ours, if there is one, would call `PendingRequests` to show
-   who is asking, and `RememberedApps`/`Revoke` from a settings page.
+4. A picker of ours, if there is one, installed as
+   `/usr/lib/hyprnux/hyprnux-screencast-picker` (the path the caller check
+   lists), would call `PendingRequests` to show who is asking and what was
+   chosen last time, and `RememberedApps`/`Revoke` from a settings page.
 
 ## Not covered
 
 - Nothing ran against the real portal frontend or the real xdph; the tests
   use a fake frontend and a fake backend on a private bus, which keep only
-  the contract of the interface description.
+  the contract of the interface description. xdph's behavior above is read
+  from its public sources (v1.5.0), not observed.
 - How xdph answers a replay with `persist_mode` 0, whether it rotates the
   restore data on a replay, and whether its `Closed` is a broadcast (the
   relay only listens to broadcasts).
 - Whether the frontend falls back to the next backend when the relay is
   down; list `hyprland` after it and check on a live session.
 - Concurrent sessions that start before a choice completes (see above).
-- The `app_id` itself: the relay trusts the frontend's value.
+- The `app_id` itself: the relay trusts the frontend's value, and a host app's
+  value is forgeable.
+- The caller check against a pid reused between the credentials call and the
+  `/proc` read, or a program that `exec`s into a listed one after connecting.
