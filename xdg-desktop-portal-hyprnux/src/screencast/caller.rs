@@ -23,8 +23,8 @@ use zbus::Connection;
 use crate::relay::RelayError;
 
 /// The programs that may call the control interface, as the kernel reports
-/// them in `/proc/<pid>/exe` (symbolic links resolved, never with a
-/// "(deleted)" suffix).
+/// them in `/proc/<pid>/exe` (symbolic links resolved), once the one suffix
+/// [`running_path`] knows about is taken off.
 pub const ALLOWED_EXES: &[&str] = &[
     // The shell: `hyprnux-shell.service` runs `/usr/bin/quickshell -p
     // /usr/share/hyprnux/shell/shell.qml`.
@@ -59,9 +59,34 @@ fn own_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+/// What the kernel appends to `/proc/<pid>/exe` when the file a process runs
+/// has been replaced or removed since it started. A system update does that
+/// to every running program (the shell, the Settings app) until it restarts.
+const DELETED_SUFFIX: &str = " (deleted)";
+
+/// The path a program runs from: `exe` as the kernel reports it, with ONE
+/// " (deleted)" suffix (and its space) taken off when there is one. Only one:
+/// a path that still ends in the suffix afterwards is not on the list, and
+/// neither is one that has the suffix anywhere but at its end.
+///
+/// What this costs: a file really named "... (deleted)" in the same folder
+/// would pass for the program it is named after. Nothing of the kind can
+/// exist in `/usr/bin` or `/usr/lib/hyprnux` (only root writes there), which
+/// is why the suffix is accepted at all: without it the shell and the
+/// Settings app would be refused after every update until they restart. A
+/// process in a mount namespace of its own could fake the plain path just as
+/// well, so the suffix adds nothing to what such a process wins.
+fn running_path(exe: &Path) -> &Path {
+    match exe.to_str().and_then(|s| s.strip_suffix(DELETED_SUFFIX)) {
+        Some(path) => Path::new(path),
+        None => exe,
+    }
+}
+
 /// Whether a caller with this user id running this program is let in.
 /// `extra` is the debug-build test program, `None` in a release build.
 pub fn is_allowed(caller_uid: u32, own_uid: u32, exe: &Path, extra: Option<&Path>) -> bool {
+    let exe = running_path(exe);
     caller_uid == own_uid
         && (ALLOWED_EXES.iter().any(|allowed| exe == Path::new(allowed)) || extra == Some(exe))
 }
@@ -123,7 +148,6 @@ mod tests {
             "/usr/bin/bash",
             "/usr/bin/quickshell-evil",
             "/usr/bin/quickshell ",
-            "/usr/bin/quickshell (deleted)",
             "/tmp/quickshell",
             "/home/u/bin/hyprnux-settings",
             "quickshell",
@@ -132,6 +156,75 @@ mod tests {
             "/usr/lib/hyprnux/hyprnux-screencast-picker/x",
         ] {
             assert!(!is_allowed(ME, ME, Path::new(exe), None), "{exe:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_updated_while_it_runs_is_let_in_with_exactly_one_suffix() {
+        for exe in ALLOWED_EXES {
+            // The shell after a system update: the kernel says "(deleted)".
+            let updated = format!("{exe} (deleted)");
+            assert!(is_allowed(ME, ME, Path::new(&updated), None), "{updated}");
+            // Still only for the same user.
+            assert!(!is_allowed(ME + 1, ME, Path::new(&updated), None));
+            // Only one suffix comes off: two are a file of that name.
+            let twice = format!("{exe} (deleted) (deleted)");
+            assert!(!is_allowed(ME, ME, Path::new(&twice), None), "{twice}");
+            // The suffix at the end and nowhere else, with its space and
+            // exactly as the kernel writes it.
+            for odd in [
+                format!("{exe} (deleted)/x"),
+                format!("{exe}(deleted)"),
+                format!("{exe}  (deleted)"),
+                format!("{exe} (DELETED)"),
+                format!("{exe} (deleted) "),
+                format!("{exe} (deleted"),
+            ] {
+                assert!(!is_allowed(ME, ME, Path::new(&odd), None), "{odd:?}");
+            }
+        }
+        // A path that is not on the list stays out with the suffix too.
+        for exe in [
+            "/tmp/quickshell (deleted)",
+            "/usr/bin/python3 (deleted)",
+            "/usr/bin/quickshell-evil (deleted)",
+            "/home/u/bin/hyprnux-settings (deleted)",
+            "/usr/bin/../bin/quickshell (deleted)",
+            " (deleted)",
+            "(deleted)",
+        ] {
+            assert!(!is_allowed(ME, ME, Path::new(exe), None), "{exe:?}");
+        }
+        // The debug-build test program gets the same treatment.
+        let test = Path::new("/target/debug/deps/test-1234");
+        assert!(is_allowed(
+            ME,
+            ME,
+            Path::new("/target/debug/deps/test-1234 (deleted)"),
+            Some(test)
+        ));
+        assert!(!is_allowed(
+            ME,
+            ME,
+            Path::new("/target/debug/deps/test-1234 (deleted) (deleted)"),
+            Some(test)
+        ));
+    }
+
+    #[test]
+    fn the_suffix_comes_off_once_and_only_at_the_end() {
+        for (exe, path) in [
+            ("/usr/bin/quickshell (deleted)", "/usr/bin/quickshell"),
+            (
+                "/usr/bin/quickshell (deleted) (deleted)",
+                "/usr/bin/quickshell (deleted)",
+            ),
+            ("/usr/bin/quickshell", "/usr/bin/quickshell"),
+            ("/a (deleted)/b", "/a (deleted)/b"),
+            ("(deleted)", "(deleted)"),
+            (" (deleted)", ""),
+        ] {
+            assert_eq!(running_path(Path::new(exe)), Path::new(path), "{exe:?}");
         }
     }
 
