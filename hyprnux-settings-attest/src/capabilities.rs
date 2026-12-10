@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::ids::{is_action_id, is_provider_id};
+use crate::imports::{import_of, imported_providers};
 use crate::tables;
 
 /// What a capability changes, in order: `readOnly` < `user` <
@@ -161,6 +162,7 @@ pub fn extract(manifest: &Value) -> Capabilities {
         any_video: false,
         any_provider_choices: false,
         live_providers: BTreeSet::new(),
+        imported: imported_providers(manifest),
     };
     extractor.manifest(manifest);
     extractor.finish(manifest)
@@ -228,6 +230,12 @@ struct Extractor<'a> {
     /// (version 1): their capabilities come from the declaration, so a
     /// control bound to `provider:<id>` adds nothing of its own.
     live_providers: BTreeSet<&'a str>,
+    /// The `<app>/<provider id>` of the valid `uses` entries of a version 1
+    /// page: a control bound to `provider:<app>/<id>` of one counts for no
+    /// capability and no class here. The provider runs with the rights of
+    /// the page that declares it, which is attested on its own, so the page
+    /// that uses it never gets a class from it, higher or lower.
+    imported: BTreeSet<&'a str>,
 }
 
 fn text<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
@@ -489,8 +497,8 @@ impl<'a> Extractor<'a> {
 
     /// Records the item that binding a control to a live source adds.
     fn bind(&mut self, c: &'a Value, kind: &str, source: &str) {
-        if self.is_live_provider(source) {
-            return; // the provider's declaration: `live_provider`
+        if self.is_live_provider(source) || self.is_imported(source) {
+            return; // the provider's declaration: `live_provider`, or an import
         }
         let row = tables::source(source);
         self.add(format!("source:{source}"), row.bind.0, row.bind.1, &[]);
@@ -513,12 +521,19 @@ impl<'a> Extractor<'a> {
         let Some(source) = text(action, "source").or_else(|| text(c, "source")) else {
             return;
         };
-        if self.is_live_provider(source) {
-            return; // the provider's declaration: `live_provider`
+        if self.is_live_provider(source) || self.is_imported(source) {
+            return; // the provider's declaration: `live_provider`, or an import
         }
         let row = tables::source(source);
         self.add(format!("source:{source}"), row.bind.0, row.bind.1, &[]);
         self.action_item(row, source, id, false, Origin::Plain);
+    }
+
+    /// Whether `source` is `provider:<app>/<id>` of a provider the page
+    /// lists in a valid `uses` entry. One that it does not list is an
+    /// unknown source, at the highest class.
+    fn is_imported(&self, source: &str) -> bool {
+        import_of(source).is_some_and(|key| self.imported.contains(key))
     }
 
     /// Whether `source` is `provider:<id>` of a provider whose declaration
@@ -1084,7 +1099,7 @@ fn derived_requires(
     if any_live {
         found.insert("live-source@1".to_owned());
     }
-    if non_empty("exports") {
+    if non_empty("exports") || non_empty("uses") {
         found.insert("exports@1".to_owned());
     }
     for action in object(m, "actions").into_iter().flat_map(Map::values) {
@@ -1751,6 +1766,243 @@ mod tests {
         ] {
             assert!(!own_file_shape(path, id), "{path}");
         }
+    }
+
+    const STORE: &str = "provider:com.example.store/activation";
+
+    /// `page` without its `uses` and without every control bound to an
+    /// import it lists validly: what the page would be if it did not use
+    /// another app's provider.
+    fn without_uses(page: &Value) -> Value {
+        fn walk(value: &mut Value, imports: &[String]) {
+            match value {
+                Value::Object(map) => {
+                    let named = map
+                        .get("source")
+                        .and_then(Value::as_str)
+                        .and_then(import_of)
+                        .is_some_and(|key| imports.iter().any(|import| import == key));
+                    if named {
+                        map.remove("source");
+                    }
+                    for inner in map.values_mut() {
+                        walk(inner, imports);
+                    }
+                }
+                Value::Array(items) => {
+                    for item in items {
+                        walk(item, imports);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let imports: Vec<String> = imported_providers(page)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let mut stripped = page.clone();
+        walk(&mut stripped, &imports);
+        if let Some(root) = stripped.as_object_mut() {
+            root.remove("uses");
+        }
+        stripped
+    }
+
+    /// Version 1 pages of `com.example.shop` that use the provider
+    /// `activation` of `com.example.store`, with the class the page must
+    /// have and whether its `uses` is valid.
+    fn pages_that_use_a_provider() -> Vec<(&'static str, Value, Class, bool)> {
+        let uses = json!({"com.example.store/activation": {"major": 1, "with": {"entry": "demo"}}});
+        let page = |extra: Value| {
+            let mut page = json!({
+                "schemaVersion": 1, "app": "com.example.shop", "id": "gadgets",
+                "uses": uses
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                page[key] = value.clone();
+            }
+            page
+        };
+        vec![
+            (
+                "an info and a list",
+                page(json!({"sections": [{"controls": [
+                    {"type": "info", "source": STORE, "key": "state"},
+                    {"type": "list", "source": STORE, "key": "detected",
+                     "itemActions": [{"id": "install"}, {"id": "remove"}]}
+                ]}]})),
+                Class::ReadOnly,
+                true,
+            ),
+            (
+                "an action control",
+                page(json!({"sections": [{"controls": [
+                    {"type": "action", "id": "apply", "source": STORE}
+                ]}]})),
+                Class::ReadOnly,
+                true,
+            ),
+            (
+                "the action of an info",
+                page(json!({"sections": [{"controls": [
+                    {"type": "info", "key": "s", "source": STORE,
+                     "action": {"id": "apply", "source": STORE}}
+                ]}]})),
+                Class::ReadOnly,
+                true,
+            ),
+            (
+                "a writing control bound to the import",
+                page(json!({
+                    "configFile": "~/.config/hyprnux/gadgets/gadgets.json",
+                    "sections": [{"controls": [
+                        {"type": "toggle", "key": "on", "source": STORE},
+                        {"type": "toggle", "key": "own"}
+                    ]}]
+                })),
+                Class::User,
+                true,
+            ),
+            (
+                "an own live provider beside the import",
+                page(json!({
+                    "providers": {"mine": {"exec": "p", "sha256": "ab", "protocol": 1,
+                                           "live": {"actions": {"go": "user"}}}},
+                    "sections": [{"controls": [
+                        {"type": "info", "source": "provider:mine", "key": "k"},
+                        {"type": "action", "id": "scan", "source": STORE}
+                    ]}]
+                })),
+                Class::User,
+                true,
+            ),
+            (
+                "a root action beside the import",
+                page(json!({
+                    "actions": {"wipe": {"as": "root",
+                                         "run": {"kind": "script", "path": "x", "sha256": "0"}}},
+                    "sections": [{"controls": [{"type": "info", "source": STORE, "key": "s"}]}]
+                })),
+                Class::Root,
+                true,
+            ),
+            (
+                "an entry the checks refuse",
+                {
+                    let mut refused = page(json!({"sections": [{"controls": [
+                        {"type": "info", "source": STORE, "key": "s"}
+                    ]}]}));
+                    refused["uses"] = json!({"com.example.store/activation": {"major": 0}});
+                    refused
+                },
+                Class::Root,
+                false,
+            ),
+            (
+                "a source the page does not list",
+                {
+                    let mut unlisted = page(json!({"sections": [{"controls": [
+                        {"type": "info", "source": STORE, "key": "s"}
+                    ]}]}));
+                    unlisted.as_object_mut().unwrap().remove("uses");
+                    unlisted
+                },
+                Class::Root,
+                false,
+            ),
+        ]
+    }
+
+    /// The rule of rights: a page that uses another app's provider never
+    /// has a class higher than the same page without `uses` and without the
+    /// controls bound to the import, nor than the same page without `uses`
+    /// that keeps the source (an unknown source, at the highest class).
+    #[test]
+    fn a_page_that_uses_a_provider_never_gains_a_class() {
+        for (name, page, class, listed) in pages_that_use_a_provider() {
+            let with = extract(&page);
+            assert_eq!(with.class, class, "{name}");
+            let stripped = extract(&without_uses(&page));
+            assert!(with.class <= stripped.class, "{name}");
+            for item in &with.items {
+                assert!(
+                    stripped
+                        .items
+                        .iter()
+                        .any(|kept| kept.reference == item.reference && kept.class == item.class),
+                    "{name}: {} is not in the page without the import",
+                    item.reference
+                );
+            }
+            let mut kept = page.clone();
+            kept.as_object_mut().unwrap().remove("uses");
+            assert!(with.class <= extract(&kept).class, "{name}");
+            let counted = with
+                .items
+                .iter()
+                .any(|item| item.reference.contains("com.example.store"));
+            assert_eq!(counted, !listed, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_import_counts_for_no_capability_and_no_class() {
+        let (_, page, _, _) = pages_that_use_a_provider().remove(0);
+        let caps = extract(&page);
+        assert!(caps.items.is_empty());
+        assert_eq!(caps.class, Class::ReadOnly);
+        assert_eq!(caps.requires, ["exports@1"]);
+        let unlisted = pages_that_use_a_provider().remove(7).1;
+        assert_eq!(
+            refs(&extract(&unlisted)),
+            ["source:provider:com.example.store/activation Account/Root []"]
+        );
+    }
+
+    #[test]
+    fn uses_requires_exports_with_either_form() {
+        for uses in [
+            json!({"com.example.store/activation": 1}),
+            json!({"com.example.store/activation": {"major": 1, "with": {"entry": "demo"}}}),
+        ] {
+            let caps = extract(&json!({
+                "schemaVersion": 1, "app": "com.example.shop", "id": "p", "uses": uses
+            }));
+            assert_eq!(caps.requires, ["exports@1"]);
+            assert!(caps.items.is_empty());
+        }
+        let empty = extract(&json!({
+            "schemaVersion": 1, "app": "com.example.shop", "id": "p", "uses": {}
+        }));
+        assert!(empty.requires.is_empty());
+        let old = extract(&json!({
+            "app": "com.example.shop", "id": "p",
+            "uses": {"com.example.store/activation": 1}
+        }));
+        assert!(old.requires.is_empty());
+    }
+
+    #[test]
+    fn a_technical_page_has_the_provider_s_and_the_export_s_capabilities() {
+        let caps = extract(&json!({
+            "schemaVersion": 1, "app": "com.example.store", "id": "activation",
+            "technical": true,
+            "providers": {"activation": {"exec": "provider/p", "sha256": "ab", "protocol": 1,
+                                         "live": {"actions": {"scan": "readOnly", "apply": "user"}}}},
+            "exports": {"provider:activation": 1}
+        }));
+        assert_eq!(
+            refs(&caps),
+            [
+                "export:provider:activation@1 Own/ReadOnly []",
+                "source:provider:activation Exec/ReadOnly []",
+                "source:provider:activation/apply Exec/User []",
+                "source:provider:activation/scan Exec/ReadOnly []",
+            ]
+        );
+        assert_eq!(caps.class, Class::User);
+        assert_eq!(caps.requires, ["exports@1", "live-source@1", "providers@1"]);
     }
 
     /// The engine's id grammar: an id that starts with `-` or `_` names no

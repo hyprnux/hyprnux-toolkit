@@ -7,6 +7,8 @@
 //!   command line and the rules for what may run as root;
 //! - [`capabilities`]: the capability extraction and its
 //!   [`tables`];
+//! - [`imports`]: the `uses`, `technical` and `provider:<app>/<id>` rules of
+//!   a page that uses, or exports, a live provider of another app;
 //! - [`canonical`]: canonical JSON;
 //! - [`json`]: bounded JSON parsing (size cap, depth bound, no repeated
 //!   key) for every document read as root;
@@ -40,6 +42,7 @@ pub mod canonical;
 pub mod capabilities;
 pub mod documents;
 pub mod ids;
+pub mod imports;
 pub mod json;
 pub mod lint;
 pub mod page;
