@@ -983,6 +983,20 @@ fn token_in(call: &Call) -> Option<u64> {
     call.restore.flatten()
 }
 
+/// The `persist_mode` a `Start` answer says (the relay always says 0).
+fn persist_mode_in(results: &HashMap<String, OwnedValue>) -> Option<u32> {
+    results
+        .get("persist_mode")
+        .and_then(|v| u32::try_from(v.clone()).ok())
+}
+
+/// A `Start` answer that carries no restore token: no `restore_data`, and
+/// `persist_mode` 0 said out loud.
+fn assert_no_token(results: &HashMap<String, OwnedValue>, what: &str) {
+    assert!(!results.contains_key("restore_data"), "{what}: {results:?}");
+    assert_eq!(persist_mode_in(results), Some(0), "{what}: {results:?}");
+}
+
 fn mode_of(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
@@ -1086,14 +1100,12 @@ fn sr3_a_backend_that_is_not_there_is_reported_and_nothing_is_kept() {
 fn sr4_a_remembered_choice_is_a_private_preference_and_never_a_silent_replay() {
     let mut f = Fixture::start("sr4");
     f.grant(4242, Remember::Permanent);
-    // A fresh choice with "remember" on. The app asked for no persistence:
-    // whatever the backend answered, it is handed no restore data and no
-    // persistence mode.
+    // A fresh choice with "remember" on. Whatever the backend answered, the
+    // app is handed no restore data, and persistence 0.
     let (response, results) = f.share(1, APP, &[]).unwrap();
     assert_eq!(response, 0);
     assert!(results.contains_key("streams"));
-    assert!(!results.contains_key("restore_data"), "{results:?}");
-    assert!(!results.contains_key("persist_mode"), "{results:?}");
+    assert_no_token(&results, "a fresh choice");
     // The relay kept a preference: the file is 0600 in a 0700 folder, and
     // holds the app, the kind of source and the output, nothing else.
     assert_eq!(mode_of(&f.state_file()), 0o600);
@@ -1111,8 +1123,8 @@ fn sr4_a_remembered_choice_is_a_private_preference_and_never_a_silent_replay() {
     assert_eq!(rows[0].6, "DP-2", "the readable name");
 
     // Another session of the same app a moment later is the same gesture:
-    // replayed from memory, no picker. The app still gets no persistence it
-    // did not ask for.
+    // replayed from memory to the backend, no picker. The app still gets no
+    // token.
     f.grant(4343, Remember::Permanent);
     let select = f.select_only(2, APP, &[]);
     assert_eq!(token_in(&select), Some(4242), "{select:?}");
@@ -1120,8 +1132,7 @@ fn sr4_a_remembered_choice_is_a_private_preference_and_never_a_silent_replay() {
     let (response, results) = f.start_call(2, APP).unwrap();
     assert_eq!(response, 0);
     assert!(results.contains_key("streams"));
-    assert!(!results.contains_key("restore_data"), "{results:?}");
-    assert!(!results.contains_key("persist_mode"), "{results:?}");
+    assert_no_token(&results, "a replay");
 
     // After a restart nothing is in memory and the file holds no restore
     // data: the app is asked again, but the preference is still there.
@@ -1132,19 +1143,15 @@ fn sr4_a_remembered_choice_is_a_private_preference_and_never_a_silent_replay() {
     assert_eq!(select.persist_mode, None);
     assert_eq!(f.remembered().len(), 1);
 
-    // An app that asks for permanent persistence itself gets what it asked.
+    // An app that asks for permanent persistence itself gets no token either:
+    // its name is forgeable. "Remember" only keeps the preference.
     f.grant(4545, Remember::Permanent);
     f.create(4, APP).unwrap();
     f.select(4, APP, &[("persist_mode", Value::from(2u32))])
         .unwrap();
     let (_, results) = f.start_call(4, APP).unwrap();
-    assert_eq!(
-        results
-            .get("persist_mode")
-            .and_then(|v| u32::try_from(v.clone()).ok()),
-        Some(2)
-    );
-    assert!(results.contains_key("restore_data"));
+    assert_no_token(&results, "an app that asked for persistence");
+    assert_eq!(f.remembered().len(), 1);
 }
 
 #[test]
@@ -1203,15 +1210,17 @@ fn sr7_it_never_replays_for_what_it_must_not() {
     ] {
         assert_eq!(f.select_only(n, app, &[]).restore, None, "{app:?}");
     }
-    // An app that brings restore data of its own is forwarded untouched.
+    // An app that brings restore data of its own does not get it to the
+    // backend: inside the gesture the request is replayed from ours, with
+    // the app's data gone.
     let own = restore_value(1);
     let select = f.select_only(
         12,
         APP,
         &[("restore_data", own), ("persist_mode", Value::from(1u32))],
     );
-    assert_eq!(token_in(&select), Some(1), "the app's own data, not ours");
-    assert_eq!(select.persist_mode, Some(1));
+    assert_eq!(token_in(&select), Some(4242), "ours, never the app's");
+    assert_eq!(select.persist_mode, Some(2));
 }
 
 #[test]
@@ -1670,13 +1679,8 @@ fn sr19_a_file_of_the_first_format_is_not_read_and_is_replaced() {
 }
 
 #[test]
-fn sr20_restore_data_is_never_handed_to_an_app_that_did_not_ask_for_it() {
+fn sr20_no_app_is_ever_handed_a_restore_token_whatever_it_asked_for() {
     let f = Fixture::start("sr20");
-    let persist_of = |results: &HashMap<String, OwnedValue>| {
-        results
-            .get("persist_mode")
-            .and_then(|v| u32::try_from(v.clone()).ok())
-    };
     // One new session per answer.
     let next = std::cell::Cell::new(0u32);
     let answer = |asked: Option<u32>| {
@@ -1690,24 +1694,17 @@ fn sr20_restore_data_is_never_handed_to_an_app_that_did_not_ask_for_it() {
         f.start_call(n, APP).unwrap().1
     };
     // The user ticked "remember" in the picker (the backend says so with
-    // restore data and mode 2), or a transient choice (mode 1).
+    // restore data and mode 2), or a transient choice (mode 1). An app that
+    // asked for nothing, for a transient or for a permanent choice gets no
+    // token in any case: its name is forgeable.
     for remember in [Remember::Permanent, Remember::Transient] {
         f.grant(7, remember);
-        for asked in [None, Some(0)] {
+        for asked in [None, Some(0), Some(1), Some(2)] {
             let results = answer(asked);
-            assert!(!results.contains_key("restore_data"), "{asked:?}");
-            assert!(!results.contains_key("persist_mode"), "{asked:?}");
             assert!(results.contains_key("streams"));
+            assert_no_token(&results, &format!("{remember:?} asked {asked:?}"));
         }
     }
-    // An app that asked is given what it asked, no more.
-    f.grant(7, Remember::Permanent);
-    let results = answer(Some(1));
-    assert!(results.contains_key("restore_data"));
-    assert_eq!(persist_of(&results), Some(1));
-    let results = answer(Some(2));
-    assert!(results.contains_key("restore_data"));
-    assert_eq!(persist_of(&results), Some(2));
     // Whatever the app was told, the relay kept the preference.
     assert_eq!(f.remembered().len(), 1);
 }
@@ -1925,13 +1922,8 @@ fn sr26_a_program_outside_the_list_cannot_answer() {
 }
 
 #[test]
-fn sr27_restore_data_is_never_handed_to_an_app_that_did_not_ask_for_it_whatever_the_answer() {
+fn sr27_no_app_is_ever_handed_a_restore_token_whatever_it_asked_or_the_answer() {
     let f = Fixture::start("sr27");
-    let persist_of = |results: &HashMap<String, OwnedValue>| {
-        results
-            .get("persist_mode")
-            .and_then(|v| u32::try_from(v.clone()).ok())
-    };
     // The picker is ours: it always asks the backend for restore data, so
     // the backend always hands it over, with persistence.
     f.grant(7, Remember::Permanent);
@@ -1948,38 +1940,27 @@ fn sr27_restore_data_is_never_handed_to_an_app_that_did_not_ask_for_it_whatever_
             .unwrap()
             .1
     };
-    // An app that asked for no persistence gets none, with a yes, a no, or
-    // no answer at all.
+    // No app gets a token, whatever it asked for and with a yes, a no, or no
+    // answer at all: the restore data the backend gave our picker serves the
+    // same gesture and is not for the app, whose name is forgeable. What the
+    // answer decides is the preference: yes keeps it, no does not, and with
+    // no answer the backend's rule applies (restore data with persistence
+    // means remember).
+    let mut expected = Vec::new();
     for answer in [Some(true), Some(false), None] {
-        for asked in [None, Some(0)] {
+        for asked in [None, Some(0), Some(1), Some(2)] {
             let results = share(asked, answer);
             assert!(results.contains_key("streams"));
-            assert!(
-                !results.contains_key("restore_data"),
-                "{asked:?} {answer:?}"
-            );
-            assert!(
-                !results.contains_key("persist_mode"),
-                "{asked:?} {answer:?}"
-            );
+            assert_no_token(&results, &format!("asked {asked:?}, answer {answer:?}"));
+            expected.push((
+                format!("org.example.App{}", next.get()),
+                answer != Some(false),
+            ));
         }
     }
-    // An app that asked for it gets what it asked, no more, when the user
-    // said yes...
-    let results = share(Some(1), Some(true));
-    assert!(results.contains_key("restore_data"));
-    assert_eq!(persist_of(&results), Some(1));
-    let results = share(Some(2), Some(true));
-    assert!(results.contains_key("restore_data"));
-    assert_eq!(persist_of(&results), Some(2));
-    // ... and nothing when the user said no: the restore data the backend
-    // gave our picker is not a wish to remember, and the portal would store
-    // it as a permission.
-    for asked in [1, 2] {
-        let results = share(Some(asked), Some(false));
-        assert!(results.contains_key("streams"));
-        assert!(!results.contains_key("restore_data"), "asked {asked}");
-        assert!(!results.contains_key("persist_mode"), "asked {asked}");
+    let rows = f.remembered();
+    for (app, kept) in expected {
+        assert_eq!(rows.iter().any(|r| r.0 == app), kept, "{app}");
     }
 }
 
@@ -2023,29 +2004,77 @@ fn sr28_a_cancelled_or_failed_start_drops_the_answer() {
 }
 
 #[test]
-fn sr29_a_replay_of_a_choice_declined_for_remembering_hands_the_app_no_token() {
+fn sr29_an_app_that_asks_for_persistence_gets_no_token_and_a_yes_keeps_only_the_preference() {
     let f = Fixture::start("sr29");
     f.grant(4242, Remember::Permanent);
     let persist = [("persist_mode", Value::from(2u32))];
-    let declined = "org.example.Declined";
-    let accepted = "org.example.Accepted";
-    // The user said no for the first app and yes for the second; both asked
-    // the portal for persistence.
-    f.share_with_picker(1, declined, &persist, Some(false))
-        .unwrap();
-    f.share_with_picker(2, accepted, &persist, Some(true))
-        .unwrap();
-    // The next session of each, a moment later, is the same gesture: replayed
-    // with no picker, and asking for persistence again. The restore token goes
-    // to the app the user agreed to remember, and not to the other.
-    for (n, app, handed) in [(3, declined, false), (4, accepted, true)] {
-        f.create(n, app).unwrap();
-        f.select(n, app, &persist).unwrap();
-        let select = f.last_call("SelectSources");
-        assert_eq!(token_in(&select), Some(4242), "{app} is replayed");
-        let (_, results) = f.start_call(n, app).unwrap();
-        assert!(results.contains_key("streams"), "{app}");
-        assert_eq!(results.contains_key("restore_data"), handed, "{app}");
-        assert_eq!(results.contains_key("persist_mode"), handed, "{app}");
+    // The app asked for permanent persistence (as OBS does) and the user said
+    // yes in a picker of ours: the app gets no restore data and persistence 0.
+    let (response, results) = f.share_with_picker(1, APP, &persist, Some(true)).unwrap();
+    assert_eq!(response, 0);
+    assert!(results.contains_key("streams"));
+    assert_no_token(&results, "asked for persistence, answered yes");
+    // What the yes kept is the preference, and nothing that grants access.
+    let rows = f.remembered();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].0.as_str(), rows[0].4.as_str()), (APP, "DP-2"));
+    let text = fs::read_to_string(f.state_file()).unwrap();
+    for secret in ["token", "hyprland", "restore", "provider", "payload"] {
+        assert!(!text.contains(secret), "{secret} is on disk: {text}");
     }
+    // The same gesture a moment later is replayed from memory to the backend,
+    // and the app still gets no token.
+    f.create(2, APP).unwrap();
+    f.select(2, APP, &persist).unwrap();
+    let select = f.last_call("SelectSources");
+    assert_eq!(token_in(&select), Some(4242), "{select:?}");
+    let (_, results) = f.start_call(2, APP).unwrap();
+    assert_no_token(&results, "the same gesture");
+    // Past the gesture the picker shows again, with the choice to preselect,
+    // and again no token goes back to the app.
+    thread::sleep(PAST_THE_GESTURE);
+    let (selecting, _) = f.select_held(3, APP, &persist);
+    let row = f
+        .pending()
+        .into_iter()
+        .find(|r| r.0 == APP)
+        .expect("the picker's request is listed");
+    assert_eq!((row.4, row.5.as_str()), (1, "DP-2"), "{row:?}");
+    f.release_select(selecting);
+    assert_eq!(f.last_call("SelectSources").restore, None);
+    let (_, results) = f.start_call(3, APP).unwrap();
+    assert_no_token(&results, "past the gesture");
+}
+
+#[test]
+fn sr30_restore_data_an_app_brings_is_dropped_before_the_backend_and_the_picker_shows() {
+    let f = Fixture::start("sr30");
+    f.grant(4242, Remember::Permanent);
+    // An old token from the portal's permission store (kept from before the
+    // relay, or from another backend), brought by an app that asks for
+    // persistence.
+    let own = [
+        ("restore_data", restore_value(1)),
+        ("persist_mode", Value::from(2u32)),
+    ];
+    let (selecting, id) = f.select_held(1, APP, &own);
+    // The picker shows: the request is listed for it.
+    assert!(f.pending().iter().any(|r| r.0 == APP && r.9 == id));
+    f.release_select(selecting);
+    let select = f.last_call("SelectSources");
+    assert_eq!(select.restore, None, "the app's token reached the backend");
+    let (_, results) = f.start_call(1, APP).unwrap();
+    assert_no_token(&results, "an app that brought a token");
+    // The same gesture is still replayed, from the relay's own data and never
+    // the app's.
+    let select = f.select_only(2, APP, &own);
+    assert_eq!(token_in(&select), Some(4242), "{select:?}");
+    assert_eq!(select.persist_mode, Some(2));
+    // With an empty or malformed app id the token is dropped too, the picker
+    // shows, and nothing is learned or replayed.
+    for (n, app) in [(3, ""), (4, "../x")] {
+        let select = f.select_only(n, app, &own);
+        assert_eq!(select.restore, None, "{app:?}: {select:?}");
+    }
+    assert_eq!(f.remembered().len(), 1);
 }

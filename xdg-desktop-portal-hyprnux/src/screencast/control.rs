@@ -20,10 +20,10 @@
 //! it can only list, forget, and say "remember or not" for a request that is
 //! being asked. What a caller gets at worst is a preselection shown to the
 //! user, who still has to validate it in the picker, and a false "remember:
-//! yes", which keeps a preference for the picker to preselect and lets an app
-//! that asked for persistence be handed the restore token it asked for (the
-//! user had picked a source, and the token is for that one only). It never
-//! skips a picker and never grants a capture by itself.
+//! yes", which writes a preference for the picker to preselect (the source the
+//! user had picked, for an app id) and nothing else: the relay hands no app a
+//! restore token whatever it is told. It never skips a picker and never
+//! grants a capture by itself.
 
 use std::sync::Arc;
 
@@ -87,11 +87,12 @@ impl Control {
     /// Say what the user chose for "remember" in the picker that answers the
     /// request `request` (an id from `PendingRequests`). Then it is this
     /// answer that decides: `true` keeps the chosen source as the app's
-    /// preference when the `Start` succeeds, `false` erases the preference and
-    /// hands the app no persistence at all; the restore data the backend
-    /// gives back serves the same gesture (a few seconds, in memory) and says
-    /// nothing about "remember". A request nobody answered keeps xdph's own
-    /// rule (restore data with persistence means "remember").
+    /// preference when the `Start` succeeds, `false` erases the preference;
+    /// the restore data the backend gives back serves the same gesture (a few
+    /// seconds, in memory, towards the backend only) and says nothing about
+    /// "remember". A request nobody answered keeps xdph's own rule (restore
+    /// data with persistence means "remember"). Either way no app is handed a
+    /// restore token: the answer only decides the preference.
     ///
     /// Taken for a request still in progress, once: an unknown or finished
     /// request gets `InvalidArgs`, a request (or another call of its session)

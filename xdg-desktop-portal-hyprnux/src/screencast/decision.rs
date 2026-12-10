@@ -9,7 +9,8 @@
 //! - the same gesture: the choice a user made a moment ago, with the restore
 //!   data the backend handed back, kept in memory for [`GESTURE_WINDOW`] only.
 //!   A browser opens two or three sessions for one share; the later ones are
-//!   the same gesture and need no picker. Never written to a file.
+//!   the same gesture and need no picker. Never written to a file, and the
+//!   restore data goes back to the backend only, never to an app.
 //! - the preference: what the user picked last time with "remember" on (the
 //!   kind of source, the output name or window class, a readable name, the
 //!   date). It never holds restore data and is never replayed: it is handed to
@@ -183,18 +184,13 @@ pub struct Preference {
 struct Gesture {
     grant: Grant,
     at: Instant,
-    /// The user answered "do not remember" for this choice (a picker of ours
-    /// said so): the sessions that replay it hand the app no persistence.
-    declined: bool,
 }
 
-/// Why the picker is left to show (or the backend to decide).
+/// Why the picker is left to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     NoAppId,
     UntrustedAppId,
-    /// The app already brings restore data of its own: forwarded untouched.
-    AppBringsRestore,
     NothingKept,
     DifferentRequest,
     TooOld,
@@ -203,12 +199,10 @@ pub enum Why {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
     Ask(Why),
-    /// The same gesture: give the backend this restore data, no picker.
-    /// `declined`: the user answered "do not remember" for it, so the app is
-    /// handed no persistence from this replay either.
+    /// The same gesture: give the backend this restore data, no picker. It
+    /// goes to the backend only, never to the app.
     Replay {
         restore: Restore,
-        declined: bool,
     },
 }
 
@@ -217,7 +211,9 @@ pub enum Verdict {
 pub enum Origin {
     /// Nothing replayed: whatever comes back is the user's own choice, and
     /// whether to remember it is read from the backend's answer (restore data
-    /// with `persist_mode` 2), which is how xdph's own picker says it.
+    /// with `persist_mode` 2), which is how xdph's own picker says it. This is
+    /// also how a request is served when the app brought restore data of its
+    /// own: the relay drops it and the picker shows.
     Fresh,
     /// Like [`Origin::Fresh`], and a picker of ours said explicitly what the
     /// user chose for "remember" (the control interface's `Answer`). That is
@@ -225,9 +221,6 @@ pub enum Origin {
     /// same gesture only (a picker that always asks for it, as ours does, says
     /// nothing about "remember" by it).
     Answered(bool),
-    /// The app brought restore data. Its consent is the portal's: nothing is
-    /// learned from it.
-    AppRestore,
     /// The relay replayed the same gesture's choice.
     Replay,
 }
@@ -306,24 +299,15 @@ impl Kept {
         self.preferences.iter().find(|e| e.app_id == app_id)
     }
 
-    /// What to do with a `SelectSources` from `app_id` asking `asked`.
-    /// `brings_restore`: the app (through the portal) already sent restore
-    /// data, which the backend handles on its own.
-    pub fn decide(
-        &self,
-        app_id: &str,
-        asked: Asked,
-        brings_restore: bool,
-        now: Instant,
-    ) -> Verdict {
+    /// What to do with a `SelectSources` from `app_id` asking `asked`. Restore
+    /// data the app itself brought plays no part: the caller drops it before
+    /// the question is even asked.
+    pub fn decide(&self, app_id: &str, asked: Asked, now: Instant) -> Verdict {
         if app_id.is_empty() {
             return Verdict::Ask(Why::NoAppId);
         }
         if !is_trusted_app_id(app_id) {
             return Verdict::Ask(Why::UntrustedAppId);
-        }
-        if brings_restore {
-            return Verdict::Ask(Why::AppBringsRestore);
         }
         if !asked.is_valid() {
             return Verdict::Ask(Why::DifferentRequest);
@@ -336,7 +320,6 @@ impl Kept {
             Some(gesture) if !gesture.grant.covers(asked) => Verdict::Ask(Why::DifferentRequest),
             Some(gesture) => Verdict::Replay {
                 restore: gesture.grant.restore.clone(),
-                declined: gesture.declined,
             },
         }
     }
@@ -367,11 +350,10 @@ impl Kept {
             return false;
         }
         match (origin, outcome) {
-            (_, Outcome::NoAnswer) | (Origin::AppRestore, _) => false,
+            (_, Outcome::NoAnswer) => false,
             (Origin::Fresh | Origin::Answered(_), Outcome::Granted(Some((grant, persist)))) => {
                 if persist != Persist::Never {
-                    let declined = origin == Origin::Answered(false);
-                    self.put_gesture(app_id, grant.clone(), now, declined);
+                    self.put_gesture(app_id, grant.clone(), now);
                 }
                 let remember = match origin {
                     Origin::Answered(remember) => remember,
@@ -418,7 +400,7 @@ impl Kept {
         count
     }
 
-    fn put_gesture(&mut self, app_id: &str, grant: Grant, now: Instant, declined: bool) {
+    fn put_gesture(&mut self, app_id: &str, grant: Grant, now: Instant) {
         if self.gestures.len() >= MAX_GESTURES && !self.gestures.contains_key(app_id) {
             if let Some(oldest) = self
                 .gestures
@@ -429,14 +411,8 @@ impl Kept {
                 self.gestures.remove(&oldest);
             }
         }
-        self.gestures.insert(
-            app_id.to_string(),
-            Gesture {
-                grant,
-                at: now,
-                declined,
-            },
-        );
+        self.gestures
+            .insert(app_id.to_string(), Gesture { grant, at: now });
     }
 
     /// Keep `target` as the preference of `app_id`. True when the list
@@ -561,20 +537,15 @@ mod tests {
         let t0 = Instant::now();
         let kept = kept_after_choice(Persist::Session, t0);
         let ask = asked(SOURCE_MONITOR, false);
-        assert_eq!(replayed(&kept.decide(APP, ask, false, at(t0, 1))), Some(1));
-        let edge = kept.decide(
-            APP,
-            ask,
-            false,
-            t0 + GESTURE_WINDOW - Duration::from_millis(1),
-        );
+        assert_eq!(replayed(&kept.decide(APP, ask, at(t0, 1))), Some(1));
+        let edge = kept.decide(APP, ask, t0 + GESTURE_WINDOW - Duration::from_millis(1));
         assert_eq!(replayed(&edge), Some(1));
         assert_eq!(
-            kept.decide(APP, ask, false, t0 + GESTURE_WINDOW),
+            kept.decide(APP, ask, t0 + GESTURE_WINDOW),
             Verdict::Ask(Why::TooOld)
         );
         assert_eq!(
-            kept.decide(APP, ask, false, at(t0, 3600)),
+            kept.decide(APP, ask, at(t0, 3600)),
             Verdict::Ask(Why::TooOld)
         );
     }
@@ -605,14 +576,14 @@ mod tests {
         let ask = asked(SOURCE_MONITOR, false);
         // Long after the gesture window: the picker shows, nothing replays.
         assert_eq!(
-            kept.decide(APP, ask, false, at(t0, 86_400)),
+            kept.decide(APP, ask, at(t0, 86_400)),
             Verdict::Ask(Why::TooOld)
         );
         // After a restart the preference is still there, the gesture is not:
         // still no replay.
         let reloaded = Kept::from_preferences(kept.preferences().to_vec());
         assert_eq!(
-            reloaded.decide(APP, ask, false, t0),
+            reloaded.decide(APP, ask, t0),
             Verdict::Ask(Why::NothingKept)
         );
         assert!(reloaded.preference(APP).is_some());
@@ -680,11 +651,11 @@ mod tests {
                 preference,
                 "preference for {origin:?} {persist:?}"
             );
-            let replays = replayed(&kept.decide(APP, ask, false, at(t0, 1))).is_some();
+            let replays = replayed(&kept.decide(APP, ask, at(t0, 1))).is_some();
             assert_eq!(replays, gesture, "gesture for {origin:?} {persist:?}");
             // Whatever was kept, the picker shows once the gesture is over.
             assert!(
-                replayed(&kept.decide(APP, ask, false, at(t0, 5))).is_none(),
+                replayed(&kept.decide(APP, ask, at(t0, 5))).is_none(),
                 "{origin:?} {persist:?}"
             );
         }
@@ -770,41 +741,30 @@ mod tests {
     }
 
     #[test]
-    fn a_replay_of_a_choice_the_user_declined_to_remember_says_so() {
-        // The sessions that replay it must hand the app no persistence either.
+    fn the_same_gesture_replays_whatever_the_user_answered_for_remembering() {
+        // The restore data serves the same gesture, from memory, and nothing
+        // else: the answer for "remember" only decides the preference.
         let t0 = Instant::now();
         let ask = asked(SOURCE_MONITOR, false);
-        let declined_by = |kept: &Kept, secs| match kept.decide(APP, ask, false, at(t0, secs)) {
-            Verdict::Replay { declined, .. } => declined,
-            other => panic!("{other:?}"),
-        };
-        for (origin, declined) in [
-            (Origin::Fresh, false),
-            (Origin::Answered(true), false),
-            (Origin::Answered(false), true),
+        for (origin, remembered) in [
+            (Origin::Fresh, true),
+            (Origin::Answered(true), true),
+            (Origin::Answered(false), false),
         ] {
             let mut kept = Kept::default();
             let granted = Outcome::Granted(Some((monitor_grant(), Persist::Always)));
             kept.record(APP, origin, granted, t0, 1);
-            assert_eq!(declined_by(&kept, 1), declined, "{origin:?}");
-            // A replay that brings rotated data does not change it.
-            let rotated = grant(ask, monitor_target("DP-2"), 9);
-            kept.record(
-                APP,
-                Origin::Replay,
-                Outcome::Granted(Some((rotated, Persist::Always))),
-                at(t0, 2),
-                2,
+            assert_eq!(kept.preference(APP).is_some(), remembered, "{origin:?}");
+            assert_eq!(
+                replayed(&kept.decide(APP, ask, at(t0, 1))),
+                Some(1),
+                "{origin:?}"
             );
-            assert_eq!(declined_by(&kept, 3), declined, "{origin:?} after a replay");
+            assert!(
+                replayed(&kept.decide(APP, ask, t0 + GESTURE_WINDOW)).is_none(),
+                "{origin:?}"
+            );
         }
-        // A new choice replaces it.
-        let mut kept = Kept::default();
-        let granted = || Outcome::Granted(Some((monitor_grant(), Persist::Always)));
-        kept.record(APP, Origin::Answered(false), granted(), t0, 1);
-        assert!(declined_by(&kept, 1));
-        kept.record(APP, Origin::Answered(true), granted(), at(t0, 2), 2);
-        assert!(!declined_by(&kept, 3));
     }
 
     #[test]
@@ -830,7 +790,7 @@ mod tests {
         let t0 = Instant::now();
         let kept = kept_after_choice(Persist::Never, t0);
         assert_eq!(
-            kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 1)),
+            kept.decide(APP, asked(SOURCE_MONITOR, false), at(t0, 1)),
             Verdict::Ask(Why::NothingKept)
         );
     }
@@ -844,13 +804,13 @@ mod tests {
         let ask = asked(SOURCE_MONITOR, false);
         for secs in [5, 6, 60, 86_400] {
             assert!(
-                replayed(&kept.decide(APP, ask, false, at(t0, secs))).is_none(),
+                replayed(&kept.decide(APP, ask, at(t0, secs))).is_none(),
                 "{secs}"
             );
         }
         // Nor after a restart, even right away.
         let reloaded = Kept::from_preferences(kept.preferences().to_vec());
-        assert!(replayed(&reloaded.decide(APP, ask, false, t0)).is_none());
+        assert!(replayed(&reloaded.decide(APP, ask, t0)).is_none());
     }
 
     #[test]
@@ -858,11 +818,11 @@ mod tests {
         let t0 = Instant::now();
         let ask = asked(SOURCE_MONITOR, false);
         let kept = kept_after_choice(Persist::Always, t0);
-        assert_eq!(kept.decide("", ask, false, t0), Verdict::Ask(Why::NoAppId));
+        assert_eq!(kept.decide("", ask, t0), Verdict::Ask(Why::NoAppId));
         let long = "x".repeat(256);
         for bad in ["../x", "a b", "a/b", ".hidden", "é", "a\nb", long.as_str()] {
             assert_eq!(
-                kept.decide(bad, ask, false, t0),
+                kept.decide(bad, ask, t0),
                 Verdict::Ask(Why::UntrustedAppId),
                 "{bad:?}"
             );
@@ -878,10 +838,7 @@ mod tests {
             ));
         }
         assert!(learner.preferences().is_empty());
-        assert_eq!(
-            learner.decide(APP, ask, false, t0),
-            Verdict::Ask(Why::NothingKept)
-        );
+        assert_eq!(learner.decide(APP, ask, t0), Verdict::Ask(Why::NothingKept));
     }
 
     #[test]
@@ -895,7 +852,7 @@ mod tests {
             asked(SOURCE_VIRTUAL, false),
         ] {
             assert_eq!(
-                kept.decide(APP, other, false, at(t0, 1)),
+                kept.decide(APP, other, at(t0, 1)),
                 Verdict::Ask(Why::DifferentRequest),
                 "{other:?}"
             );
@@ -920,9 +877,9 @@ mod tests {
             t0,
             5,
         );
-        assert_eq!(replayed(&kept.decide(APP, wide, false, at(t0, 1))), Some(7));
+        assert_eq!(replayed(&kept.decide(APP, wide, at(t0, 1))), Some(7));
         assert_eq!(
-            kept.decide(APP, asked(SOURCE_WINDOW, false), false, at(t0, 1)),
+            kept.decide(APP, asked(SOURCE_WINDOW, false), at(t0, 1)),
             Verdict::Ask(Why::DifferentRequest)
         );
         // A grant that is not exactly one known type never covers anything.
@@ -941,33 +898,10 @@ mod tests {
         for bad in [Asked::INVALID, asked(8, false), asked(15, false)] {
             assert!(!monitor_grant().covers(bad), "{bad:?}");
             assert_eq!(
-                kept.decide(APP, bad, false, at(t0, 1)),
+                kept.decide(APP, bad, at(t0, 1)),
                 Verdict::Ask(Why::DifferentRequest)
             );
         }
-    }
-
-    #[test]
-    fn an_app_that_brings_its_own_restore_data_is_left_alone() {
-        let t0 = Instant::now();
-        let kept = kept_after_choice(Persist::Always, t0);
-        assert_eq!(
-            kept.decide(APP, asked(SOURCE_MONITOR, false), true, at(t0, 1)),
-            Verdict::Ask(Why::AppBringsRestore)
-        );
-        // And nothing is learned from such a session, nor erased by it.
-        let mut learner = Kept::default();
-        assert!(!learner.record(
-            APP,
-            Origin::AppRestore,
-            Outcome::Granted(Some((monitor_grant(), Persist::Always))),
-            t0,
-            1,
-        ));
-        assert!(learner.preferences().is_empty());
-        let mut kept = kept_after_choice(Persist::Always, t0);
-        assert!(!kept.record(APP, Origin::AppRestore, Outcome::Granted(None), t0, 2));
-        assert_eq!(kept.preferences().len(), 1);
     }
 
     #[test]
@@ -977,7 +911,7 @@ mod tests {
         assert!(!kept.record(APP, Origin::Fresh, Outcome::Cancelled, t0, 1));
         assert!(!kept.record(APP, Origin::Fresh, Outcome::Refused, t0, 1));
         assert_eq!(
-            kept.decide(APP, asked(SOURCE_MONITOR, false), false, t0),
+            kept.decide(APP, asked(SOURCE_MONITOR, false), t0),
             Verdict::Ask(Why::NothingKept)
         );
         // A cancel does not erase an older preference either.
@@ -995,7 +929,7 @@ mod tests {
             let changed = kept.record(APP, Origin::Replay, refusal, at(t0, 1), 2);
             assert!(!changed, "a replay never touches the file");
             assert_eq!(
-                kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 2)),
+                kept.decide(APP, asked(SOURCE_MONITOR, false), at(t0, 2)),
                 Verdict::Ask(Why::NothingKept)
             );
             // The preference is the user's own word: it stays.
@@ -1007,12 +941,12 @@ mod tests {
     fn no_answer_from_the_backend_changes_nothing() {
         let t0 = Instant::now();
         let mut kept = kept_after_choice(Persist::Always, t0);
-        for origin in [Origin::Fresh, Origin::Replay, Origin::AppRestore] {
+        for origin in [Origin::Fresh, Origin::Answered(true), Origin::Replay] {
             assert!(!kept.record(APP, origin, Outcome::NoAnswer, at(t0, 1), 2));
         }
         assert_eq!(kept.preferences().len(), 1);
         assert_eq!(
-            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 1))),
+            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), at(t0, 1))),
             Some(1)
         );
     }
@@ -1035,12 +969,10 @@ mod tests {
         // The window still ends 5 s after the user's choice, and the rotated
         // data is the one replayed within it.
         assert_eq!(
-            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 4))),
+            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), at(t0, 4))),
             Some(9)
         );
-        assert!(
-            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 6))).is_none()
-        );
+        assert!(replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), at(t0, 6))).is_none());
     }
 
     #[test]
@@ -1056,7 +988,7 @@ mod tests {
             2,
         );
         assert_eq!(
-            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 2))),
+            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), at(t0, 2))),
             Some(1)
         );
     }
@@ -1117,7 +1049,7 @@ mod tests {
         let t0 = Instant::now();
         let kept = kept_after_choice(Persist::Always, t0);
         assert_eq!(
-            kept.decide("org.example.Other", asked(SOURCE_MONITOR, false), false, t0),
+            kept.decide("org.example.Other", asked(SOURCE_MONITOR, false), t0),
             Verdict::Ask(Why::NothingKept)
         );
         assert!(kept.preference("org.example.Other").is_none());
@@ -1140,7 +1072,7 @@ mod tests {
         assert!(kept.preferences().is_empty());
         assert_eq!(kept.revoke_all(), 0);
         assert_eq!(
-            kept.decide("a.b", asked(SOURCE_MONITOR, false), false, t0),
+            kept.decide("a.b", asked(SOURCE_MONITOR, false), t0),
             Verdict::Ask(Why::NothingKept)
         );
     }

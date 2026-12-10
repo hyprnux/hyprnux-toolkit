@@ -16,9 +16,11 @@
 //!   either is forwarded to the backend; the backend's `Closed` on a session
 //!   is re-emitted from ours (see [`closed_upstream`]).
 //! - The backend's answers come back untouched, errors included (name and
-//!   message), except that a `Start` answer never promises the app more
-//!   persistence than the app asked for: restore data the app did not ask
-//!   for is not handed on.
+//!   message), with two exceptions that are one rule: the relay never hands
+//!   an app a restore token, since the app id is forgeable. A `Start` answer
+//!   carries no restore data and `persist_mode` 0 ([`withhold_token`]), and
+//!   restore data the app brings in `SelectSources` is dropped before the
+//!   backend sees it, so the picker shows.
 //! - The video never passes through here: the backend's `Start` returns
 //!   PipeWire node ids and the app opens them itself.
 
@@ -31,7 +33,7 @@ use zbus::names::ErrorName;
 use zbus::zvariant::{ObjectPath, OwnedValue};
 use zbus::{interface, Connection, DBusError};
 
-use crate::decision::{is_trusted_app_id, Asked, Kept, Origin, Outcome, Verdict, Why};
+use crate::decision::{is_trusted_app_id, Asked, Kept, Origin, Outcome, Verdict};
 use crate::desktop::Lookup;
 use crate::store::Store;
 use crate::wire;
@@ -164,10 +166,6 @@ struct SessionRec {
     owner: String,
     app_id: String,
     asked: Asked,
-    /// The most persistence the `Start` answer may hand back: the mode the app
-    /// asked for, or none when this session replays a choice the user
-    /// declined to remember.
-    persist_cap: u32,
     origin: Origin,
     /// What a picker of ours said the user chose for "remember", through
     /// `Answer`, for the `Start` that ends this exchange. Taken once, dropped
@@ -181,7 +179,6 @@ impl SessionRec {
             owner,
             app_id,
             asked: Asked::INVALID,
-            persist_cap: 0,
             origin: Origin::Fresh,
             answer: None,
         }
@@ -314,8 +311,10 @@ impl Shared {
 
     // -- the decision --
 
-    /// What to send the backend for a `SelectSources`: the options as they
-    /// are, or with the same gesture's choice replayed in them. Notes what
+    /// What to send the backend for a `SelectSources`: the options without
+    /// any restore data the app brought (an old token from the frontend's
+    /// permission store: the app id is forgeable, so a token never skips the
+    /// picker), or with the same gesture's choice replayed in them. Notes what
     /// was decided on the session, for the `Start` that follows, and says how
     /// the request is served.
     fn plan_select(
@@ -325,25 +324,15 @@ impl Shared {
         mut options: HashMap<String, OwnedValue>,
     ) -> (HashMap<String, OwnedValue>, Origin) {
         let asked = wire::asked_from(&options);
-        let mut persist_cap = wire::persist_mode_from(&options);
-        let brings = options.contains_key("restore_data");
-        let verdict = self
-            .state()
-            .kept
-            .decide(app_id, asked, brings, Instant::now());
+        options.remove("restore_data");
+        let verdict = self.state().kept.decide(app_id, asked, Instant::now());
         let origin = match verdict {
-            Verdict::Ask(Why::AppBringsRestore) => Origin::AppRestore,
             Verdict::Ask(_) => Origin::Fresh,
-            Verdict::Replay { restore, declined } => match wire::restore_to_value(&restore) {
+            Verdict::Replay { restore } => match wire::restore_to_value(&restore) {
                 Some(value) => {
                     log_replay(app_id);
                     options.insert("restore_data".to_string(), value);
                     options.insert("persist_mode".to_string(), OwnedValue::from(2u32));
-                    if declined {
-                        // The user said not to remember this choice: the app
-                        // gets no restore token from a replay of it either.
-                        persist_cap = 0;
-                    }
                     Origin::Replay
                 }
                 None => {
@@ -360,7 +349,6 @@ impl Shared {
         };
         if let Some(rec) = self.state().sessions.get_mut(session_path) {
             rec.asked = asked;
-            rec.persist_cap = persist_cap;
             rec.origin = origin;
             // A new question: an answer to an earlier one does not carry over.
             rec.answer = None;
@@ -380,44 +368,43 @@ impl Shared {
     }
 
     /// Learn from a `Start`'s end, and shape the answer the frontend gets: it
-    /// never promises the app more persistence than the app asked for, so
-    /// restore data (or a higher mode) the app did not ask for is not handed
-    /// on.
+    /// never carries a restore token, whatever the app asked for and whatever
+    /// the backend gave (see [`withhold_token`]), and that holds even for a
+    /// session the relay no longer knows.
     fn finish_start(
         &self,
         session_path: &str,
         result: Result<Reply, RelayError>,
     ) -> Result<Reply, RelayError> {
         // The answer is used by this `Start` and no other.
-        let Some(rec) = self
+        let rec = self
             .state()
             .sessions
             .get_mut(session_path)
             .map(|rec| SessionRec {
                 answer: rec.answer.take(),
                 ..rec.clone()
-            })
-        else {
-            return result;
-        };
-        let origin = learning_origin(rec.origin, rec.answer);
-        let outcome = match &result {
-            Ok((response, results)) => wire::outcome(*response, results, rec.asked),
-            Err(e) if e.is_no_answer() => Outcome::NoAnswer,
-            Err(_) => Outcome::Refused,
-        };
-        let changed =
-            self.state()
-                .kept
-                .record(&rec.app_id, origin, outcome, Instant::now(), wall_seconds());
-        if changed {
-            self.persist_logged();
+            });
+        if let Some(rec) = rec {
+            let origin = learning_origin(rec.origin, rec.answer);
+            let outcome = match &result {
+                Ok((response, results)) => wire::outcome(*response, results, rec.asked),
+                Err(e) if e.is_no_answer() => Outcome::NoAnswer,
+                Err(_) => Outcome::Refused,
+            };
+            let changed = self.state().kept.record(
+                &rec.app_id,
+                origin,
+                outcome,
+                Instant::now(),
+                wall_seconds(),
+            );
+            if changed {
+                self.persist_logged();
+            }
         }
         result.map(|(response, mut results)| {
-            cap_persistence(
-                &mut results,
-                persistence_to_hand_on(origin, rec.persist_cap),
-            );
+            withhold_token(response, &mut results);
             (response, results)
         })
     }
@@ -607,9 +594,8 @@ impl Shared {
 }
 
 /// How a `Start` is learned from. A choice of the user's own that a picker of
-/// ours answered becomes [`Origin::Answered`]; for any other origin an answer
-/// means nothing (a replay shows no picker, and the consent behind an app's own
-/// restore data is the portal's).
+/// ours answered becomes [`Origin::Answered`]; for a replay an answer means
+/// nothing (it shows no picker).
 fn learning_origin(origin: Origin, answer: Option<bool>) -> Origin {
     match (origin, answer) {
         (Origin::Fresh, Some(remember)) => Origin::Answered(remember),
@@ -617,35 +603,19 @@ fn learning_origin(origin: Origin, answer: Option<bool>) -> Origin {
     }
 }
 
-/// The persistence mode the app may be handed back at most. What the session
-/// allows (`cap`: the mode the app asked for, none for a replay of a choice
-/// the user declined to remember; see [`cap_persistence`]), and none when the
-/// user said not to remember: our picker always asks the backend for restore
-/// data, so the backend hands it over even then, and the portal frontend
-/// would store it as a permission for an app that asked for persistence.
-fn persistence_to_hand_on(origin: Origin, cap: u32) -> u32 {
-    match origin {
-        Origin::Answered(false) => 0,
-        _ => cap,
-    }
-}
-
-/// A `Start` answer must not promise the app more than it asked. The backend
-/// hands back restore data whenever the user ticked "remember" (xdph ignores
-/// the `persist_mode` it is sent), and a replay raises `persist_mode` to 2
-/// towards the backend: the answer is brought back down to what the app
-/// asked, and without any persistence asked the restore data is not handed
-/// on at all. The relay itself has read it from the raw answer by then.
-fn cap_persistence(results: &mut HashMap<String, OwnedValue>, asked_mode: u32) {
-    if asked_mode == 0 {
-        results.remove("restore_data");
-        results.remove("persist_mode");
-        return;
-    }
-    if let Some(mode) = results.get("persist_mode").and_then(|v| wire::as_u32(v)) {
-        if mode > asked_mode {
-            results.insert("persist_mode".to_string(), OwnedValue::from(asked_mode));
-        }
+/// The relay never hands an app a restore token, so a `Start` answer carries
+/// no `restore_data` and `persist_mode` 0, whatever the app asked for,
+/// whatever the backend gave back and whatever "remember" the user chose: the
+/// app id is forgeable, and a token in the portal's permission store would
+/// let a forged name skip the picker next time. "Remember" keeps a preference
+/// for the picker to preselect and nothing else. The relay has read the raw
+/// answer by then: the backend's restore data serves the same gesture, from
+/// memory, towards the backend only.
+fn withhold_token(response: u32, results: &mut HashMap<String, OwnedValue>) {
+    results.remove("restore_data");
+    results.remove("persist_mode");
+    if response == 0 {
+        results.insert("persist_mode".to_string(), OwnedValue::from(0u32));
     }
 }
 
@@ -1049,7 +1019,7 @@ pub fn upstream_owner(connection: &zbus::blocking::Connection) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decision::{Grant, Persist, Restore, Target, SOURCE_MONITOR, SOURCE_WINDOW};
+    use crate::decision::{Grant, Persist, Restore, Target, Why, SOURCE_MONITOR, SOURCE_WINDOW};
 
     fn results_with(mode: Option<u32>, restore: bool) -> HashMap<String, OwnedValue> {
         let mut map = HashMap::new();
@@ -1312,13 +1282,8 @@ mod tests {
     #[test]
     fn an_answer_only_means_something_for_a_choice_of_the_users_own() {
         for answer in [None, Some(true), Some(false)] {
-            // A replay shows no picker, and an app's own restore data is the
-            // portal's: neither learns from an answer.
+            // A replay shows no picker: it does not learn from an answer.
             assert_eq!(learning_origin(Origin::Replay, answer), Origin::Replay);
-            assert_eq!(
-                learning_origin(Origin::AppRestore, answer),
-                Origin::AppRestore
-            );
         }
         assert_eq!(learning_origin(Origin::Fresh, None), Origin::Fresh);
         assert_eq!(
@@ -1332,21 +1297,56 @@ mod tests {
     }
 
     #[test]
-    fn a_no_to_remember_hands_the_app_no_persistence_whatever_it_asked() {
-        for asked in [0, 1, 2] {
-            assert_eq!(persistence_to_hand_on(Origin::Answered(false), asked), 0);
-            assert_eq!(persistence_to_hand_on(Origin::Answered(true), asked), asked);
-            assert_eq!(persistence_to_hand_on(Origin::Fresh, asked), asked);
-            assert_eq!(persistence_to_hand_on(Origin::Replay, asked), asked);
-            assert_eq!(persistence_to_hand_on(Origin::AppRestore, asked), asked);
+    fn restore_data_an_app_brings_never_reaches_the_backend() {
+        let shared = shared();
+        let app = "org.example.Rec";
+        // Whatever the app id, well formed or not: the old token is dropped
+        // and the request is a fresh one, for the picker.
+        for (n, app_id) in [app, "", "../x"].into_iter().enumerate() {
+            let path = format!("/s/{n}");
+            open(&shared, &path, app_id);
+            let mut options = HashMap::new();
+            options.insert("restore_data".to_string(), OwnedValue::from(1u32));
+            options.insert("persist_mode".to_string(), OwnedValue::from(2u32));
+            options.insert("types".to_string(), OwnedValue::from(1u32));
+            let (sent, origin) = shared.plan_select(&path, app_id, options);
+            assert_eq!(origin, Origin::Fresh, "{app_id:?}");
+            assert!(!sent.contains_key("restore_data"), "{app_id:?}");
+            // The rest of the question goes through as it was.
+            assert_eq!(wire::as_u32(&sent["types"]), Some(1));
+            assert_eq!(wire::as_u32(&sent["persist_mode"]), Some(2));
         }
-        // And at 0 the restore data and the mode are not handed on at all.
-        let mut results = results_with(Some(2), true);
-        cap_persistence(
-            &mut results,
-            persistence_to_hand_on(Origin::Answered(false), 2),
-        );
-        assert!(!results.contains_key("restore_data") && !results.contains_key("persist_mode"));
+    }
+
+    #[test]
+    fn a_start_answer_never_carries_a_token_whatever_the_app_asked_or_the_user_chose() {
+        for asked in [None, Some(0), Some(1), Some(2)] {
+            for restore in [false, true] {
+                // The backend's answer to a granted `Start`: the app gets no
+                // restore data and persistence 0, not even a lower mode.
+                let mut r = results_with(asked, restore);
+                withhold_token(0, &mut r);
+                assert!(!r.contains_key("restore_data"), "{asked:?} {restore}");
+                assert_eq!(wire::as_u32(&r["persist_mode"]), Some(0));
+            }
+        }
+        // Another response: nothing about persistence is left either.
+        for response in [1, 2] {
+            let mut r = results_with(Some(2), true);
+            withhold_token(response, &mut r);
+            assert!(!r.contains_key("restore_data") && !r.contains_key("persist_mode"));
+        }
+    }
+
+    #[test]
+    fn a_start_of_a_session_the_relay_forgot_still_carries_no_token() {
+        let shared = shared();
+        let (response, results) = shared
+            .finish_start("/s/unknown", Ok((0, results_with(Some(2), true))))
+            .unwrap();
+        assert_eq!(response, 0);
+        assert!(!results.contains_key("restore_data"));
+        assert_eq!(wire::as_u32(&results["persist_mode"]), Some(0));
     }
 
     #[test]
@@ -1374,34 +1374,13 @@ mod tests {
             multiple: false,
         };
         assert_eq!(
-            shared.state().kept.decide(app, asked, false, later),
+            shared.state().kept.decide(app, asked, later),
             Verdict::Ask(Why::TooOld)
         );
         // Revoking forgets it.
         assert!(shared.revoke(app).unwrap());
         assert!(shared.remembered_apps().is_empty());
         assert!(!shared.revoke(app).unwrap());
-    }
-
-    #[test]
-    fn a_start_answer_never_promises_more_persistence_than_the_app_asked() {
-        // The app asked nothing: no persistence and no restore data at all.
-        let mut r = results_with(Some(2), true);
-        cap_persistence(&mut r, 0);
-        assert!(!r.contains_key("restore_data") && !r.contains_key("persist_mode"));
-        // Transient asked, permanent given: brought down to transient.
-        let mut r = results_with(Some(2), true);
-        cap_persistence(&mut r, 1);
-        assert_eq!(wire::as_u32(&r["persist_mode"]), Some(1));
-        assert!(r.contains_key("restore_data"));
-        // Permanent asked, permanent given: untouched.
-        let mut r = results_with(Some(2), true);
-        cap_persistence(&mut r, 2);
-        assert_eq!(wire::as_u32(&r["persist_mode"]), Some(2));
-        // Nothing said by the backend: nothing invented.
-        let mut r = results_with(None, true);
-        cap_persistence(&mut r, 1);
-        assert!(!r.contains_key("persist_mode"));
     }
 
     #[test]

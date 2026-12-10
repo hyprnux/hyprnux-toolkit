@@ -81,14 +81,6 @@ pub fn asked_from(options: &HashMap<String, OwnedValue>) -> Asked {
     Asked { types, multiple }
 }
 
-/// The `persist_mode` the app asked for (0 when it said nothing).
-pub fn persist_mode_from(options: &HashMap<String, OwnedValue>) -> u32 {
-    options
-        .get("persist_mode")
-        .and_then(|v| as_u32(v))
-        .unwrap_or(0)
-}
-
 fn context() -> Context {
     Context::new_dbus(Endian::Little, 0)
 }
@@ -411,16 +403,6 @@ mod tests {
         options.insert("types".to_string(), OwnedValue::from(1u32));
         options.insert("multiple".to_string(), OwnedValue::from(1u32));
         assert_eq!(asked_from(&options), Asked::INVALID);
-    }
-
-    #[test]
-    fn persist_mode_of_the_options() {
-        let mut options: HashMap<String, OwnedValue> = HashMap::new();
-        assert_eq!(persist_mode_from(&options), 0);
-        options.insert("persist_mode".to_string(), OwnedValue::from(2u32));
-        assert_eq!(persist_mode_from(&options), 2);
-        options.insert("persist_mode".to_string(), OwnedValue::from(true));
-        assert_eq!(persist_mode_from(&options), 0);
     }
 
     #[test]
