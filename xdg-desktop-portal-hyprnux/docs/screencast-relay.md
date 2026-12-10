@@ -17,6 +17,14 @@ make the consent disappear.** The picker is the consent. A host app's
 `app_id` is a string anyone can pick (see [Identity](#identity)), so it is
 never enough to skip the picker, except for the few seconds of one gesture.
 
+One rule follows, without exception: **the relay never hands an app a restore
+token.** A `Start` answer carries no `restore_data` and `persist_mode` 0,
+whatever the app asked for and whatever the user chose; "remember" keeps a
+preference for the picker and nothing else. An app that asks for persistence
+itself (OBS, `persist_mode` 1 or 2) sees the picker at each new session outside
+the same gesture, with its last choice preselected (see
+[Decisions](#decisions)).
+
 **Nothing activates it.** This package ships the binary, a D-Bus service file
 and a systemd user unit for it, but no `.portal` file and no `portals.conf`.
 The portal frontend never calls it until the routing names it (see
@@ -47,9 +55,10 @@ the session calls a `session_handle` (Session), both under
   close it;
 - calls xdph with the same paths and arguments (a different peer, so the
   paths do not clash) and returns its answer, errors included: the error name
-  and message are passed through unchanged, with one exception: a `Start`
-  answer never carries more persistence than the app asked for (see
-  [Decisions](#decisions)).
+  and message are passed through unchanged. The one rule on the content is that
+  no restore token goes to an app: a `Start` answer carries no `restore_data`
+  and `persist_mode` 0, and a `restore_data` an app brings in `SelectSources`
+  is dropped before xdph sees it (see [Decisions](#decisions)).
 
 The video does not pass through the relay or the backend: `Start` returns
 PipeWire node ids, and the app opens them itself.
@@ -93,31 +102,47 @@ are two memories, both keyed by the app id the frontend gives:
 | Situation | Result |
 |-----------|--------|
 | empty `app_id`, or one that is not a plain desktop file id (`[A-Za-z0-9._+-]`, 255 bytes at most, no leading dot) | the picker shows; nothing is replayed or learned |
-| the app sends `restore_data` itself | forwarded untouched, nothing learned |
 | `types` or `multiple` differ from the question the last choice answered, or are malformed | the picker shows |
-| a same-app session opens less than 5 s after the user's choice, same question | the choice is replayed to xdph from memory (its restore data in `SelectSources`, `persist_mode` 2): no picker |
+| a same-app session opens less than 5 s after the user's choice, same question | the choice is replayed to xdph from memory (its restore data in `SelectSources`, `persist_mode` 2): no picker. The data goes to xdph only, never to the app |
 | any other request of a host app (after 5 s, after a restart, any other time) | the picker shows, whatever the preference says |
 | the user chose in xdph's own picker (no `Answer`), with "remember" on (restore data with `persist_mode` 2 in the `Start` answer) | the preference is written (kind, output or window class, readable name, date) |
 | the same, with "remember" off (no restore data, or a lower mode) | the preference is erased |
-| the user chose in a picker of ours that called `Answer(request, remember)` | the answer decides: `true` writes the preference when the `Start` succeeds, `false` erases it and the app is handed no persistence. The restore data the backend returns serves the same gesture only (memory, 5 s) and says nothing about "remember" |
+| the user chose in a picker of ours that called `Answer(request, remember)` | the answer decides: `true` writes the preference when the `Start` succeeds, `false` erases it. The restore data the backend returns serves the same gesture only (memory, 5 s) and says nothing about "remember" |
 | the `Start` is cancelled, refused or gets no answer after an `Answer` | the answer is dropped: nothing is written, nothing is erased |
 | xdph refuses or the user cancels a replayed `Start` | the same-gesture memory is erased; the preference stays |
 | the user cancels a fresh choice, or xdph refuses it | nothing is learned, nothing is erased |
 | xdph does not answer (gone, no reply) | the error is returned as it is, nothing is learned, nothing is erased |
 
+Whatever the row, an app is never handed a restore token (next section).
 Only one stream of one known source type that was among the types asked is
-ever remembered. A `Start` answer never promises the app more persistence than
-the app asked, whoever chose: without `persist_mode` the `restore_data` and
-`persist_mode` are removed from the answer; with a mode lower than xdph's, the
-mode is brought down. The restore data xdph hands back after "remember" is for
-the relay to read, not for an app that did not ask for it. The same holds for a
-picker of ours, which always asks xdph for restore data (see [How the picker
-says "remember"](#how-the-picker-says-remember)): it is now the usual case, so
-an app that asked for no persistence gets none, whatever the answer, and an app
-that asked for some gets none either when the user answered "do not remember"
-(otherwise the portal frontend would store the restore data as a permission the
-user declined), and neither do the sessions that replay such a choice within
-the same gesture: the gesture remembers that it was declined.
+ever remembered.
+
+### No restore token for an app
+
+A `Start` answer carries no `restore_data` and `persist_mode` 0, whatever the
+app asked (`persist_mode` 1 or 2), whatever the user chose ("remember" on or
+off) and whether or not an `Answer` was given. "Remember: yes" writes the
+preference and nothing else. Going the other way, a `restore_data` the app
+brings in `SelectSources` (an old token held by the frontend's permission
+store, from before the relay or from another backend) is dropped before xdph
+sees it: the request goes on as if the app had brought none, so the picker
+shows, or the request is the same gesture's replay, from the relay's own data.
+An empty or malformed `app_id` stays "the picker, nothing learned, nothing
+replayed", the app's data dropped as well.
+
+Why: the frontend stores the token a `Start` answer carries in its permission
+store, under the same app id, and xdph restores a source without a picker for
+whoever presents it. The app id of a host app is forgeable, so a token handed
+to an app is a consent that any process under that name could use later. The
+relay reads the raw answer before it strips it: the restore data feeds the same
+gesture, to xdph only (see [How the picker says
+"remember"](#how-the-picker-says-remember) for why our picker always produces
+it).
+
+The cost, taken knowingly: an app that asks for persistence itself (OBS) sees
+the picker at each new session outside the same gesture, with its last choice
+preselected. One key press confirms it. The portal's standard behavior elsewhere
+is the opposite, see [Options not taken](#options-not-taken).
 
 ### The bound of the same gesture
 
@@ -259,16 +284,13 @@ being asked right now. A preselection the picker displays is a hint the user
 still has to validate: nothing in the relay turns a preference into a capture.
 Nothing it returns is a token.
 
-`Answer` adds one thing, and it is the one that matters: a false `remember:
-true`, sent before the picker returns, makes the relay keep a preference the
-user did not ask for (a hint, see above) and, **for an app that asked the
-portal for persistence**, lets the restore data through to the frontend, which
-stores a permission the user did not give: that app can later present its token
-and have xdph restore the same source without a picker. It is still only the
-source the user picked in that picker, still only for an app that asked. A false
-`remember: false` only takes the persistence away. Both need a caller that
-passes the check above, which is why the check exists and why it is honest
-about what it is worth.
+`Answer` adds one thing: a false `remember: true`, sent before the picker
+returns, makes the relay write a preference the user did not ask for. That is
+a hint for the picker (a source, for an app id) and nothing more. No app gets a
+restore token whatever the relay is told (see [No restore token for an
+app](#no-restore-token-for-an-app)), so a false answer cannot let any app skip
+a picker. A false `remember: false` erases a preference, the same nuisance as
+`Revoke`. Both need a caller that passes the check above.
 
 ## What a hostile process of the session gains
 
@@ -285,7 +307,8 @@ Compared with what it can already do as the same user:
   a child of an app, inherits that id. With this relay that earns it a
   preselection at most, and a request within 5 seconds of the same app's
   choice: the same gesture, for the same question, for what the user just
-  picked. It does not earn the picker's absence at any other time.
+  picked. It does not earn the picker's absence at any other time, and no
+  token to present later.
 - Calling the relay's ScreenCast methods directly: refused (not the
   frontend).
 
@@ -295,10 +318,10 @@ Compared with what it can already do as the same user:
 Editing the file while the relay runs has no effect, and the relay's next
 write replaces it. **Revoking does not clear the portal frontend's own
 permission store** (the `restore_token` side, held by xdg-desktop-portal in its
-permission store), which is the frontend's: an app that was given a token for
-that store can still present it. The relay never hands out such a token for a
-choice the app did not ask to persist, nor for one the user answered not to
-remember.
+permission store), which is the frontend's. The relay adds no token to it (it
+hands none to any app), and a token already there is no use through the
+relay: the app presents it in `SelectSources` and the relay drops it. A token
+presented to xdph without the relay in the path is still restored by xdph.
 
 ## How the picker says "remember"
 
@@ -340,16 +363,17 @@ user wants to be remembered, and the picker says it explicitly. The whole flow:
    then the rest of the line as xdph's picker protocol defines it.
 6. The relay reaches `Start`: `remember = true` writes the preference (the
    chosen source, kind and output or class) when the `Start` succeeds;
-   `remember = false` erases the preference and hands the app no persistence. The
-   restore data xdph returns is kept in memory for the same gesture, 5 seconds,
-   and is never read as "remember".
+   `remember = false` erases the preference. The restore data xdph returns is
+   kept in memory for the same gesture, 5 seconds, towards xdph only, and is
+   never read as "remember". The `Start` answer to the app carries no restore
+   token in either case.
 
 If the user cancels, the picker calls nothing; whatever follows (a `Start`
 that is cancelled or fails) teaches nothing, and an `Answer` already given is
 dropped with it. If the exchange got no `Answer` (a picker that does not call
 it, or xdph's own), step 6 is the first case above. An app that brought
-restore data itself is forwarded untouched and an `Answer` for it is accepted
-and ignored: its consent is the portal's.
+restore data itself is a request like any other (the data is dropped, the
+picker shows) and its `Answer` works as usual.
 
 ## Options not taken
 
@@ -375,8 +399,7 @@ and ignored: its consent is the portal's.
 - **Reading "remember" from the restore data when our picker answers.**
   Rejected: our picker always asks xdph for restore data (the same-gesture
   replay needs it), so its presence says nothing about the user's wish. A
-  preference written from it would remember every choice, and a token handed
-  to an app would turn "do not remember" into a stored permission.
+  preference written from it would remember every choice.
 - **Letting a later `Answer` replace the first**, or an `Answer` keyed by the
   app id or by the bus path of the request's handle. Rejected: the first answer
   of an exchange stands, and the request's own id is a name the relay made up,
@@ -384,9 +407,17 @@ and ignored: its consent is the portal's.
 - **A random request id.** Not needed: the id is no secret, the caller check
   is what decides who may answer, and a counter is enough to name a request
   once over the life of the process.
-- **Handing restore data back after "do not remember" when the app asked for
-  persistence.** Rejected, see [Decisions](#decisions): the portal would store
-  it as a permission the user declined.
+- **Handing the portal's standard token to the apps that ask for persistence,
+  when the user ticks "remember".** This is what the portal does elsewhere, and
+  what OBS expects (`persist_mode` 1 or 2, then a token to present at the next
+  launch). Not taken: the frontend would store that token under the app id,
+  which is forgeable, and xdph restores a source without a picker for whoever
+  presents it, so a forged name would make the consent disappear. The cost,
+  taken on purpose: those apps see the picker at each launch (outside the same
+  gesture), with the last choice preselected, and one key press confirms it.
+- **Forwarding the restore data an app brings in `SelectSources`.** Not taken
+  for the same reason: an old token from the frontend's store would be restored
+  by xdph with no picker. It is dropped, and the picker shows.
 
 ## Hook-up
 
@@ -431,6 +462,9 @@ What it takes to put the relay in the path, none of it done here:
 - Concurrent sessions that start before a choice completes (see above).
 - The `app_id` itself: the relay trusts the frontend's value, and a host app's
   value is forgeable.
+- What the frontend does with `persist_mode` 0 and no `restore_data` in a
+  `Start` answer (it should store nothing), and how an app that asked for
+  persistence copes with a token that never comes: not observed here.
 - The caller check against a pid reused between the credentials call and the
   `/proc` read, or a program that `exec`s into a listed one after connecting.
 - A real picker of ours: the flow of [How the picker says

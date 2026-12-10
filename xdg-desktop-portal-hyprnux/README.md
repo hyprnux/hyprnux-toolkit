@@ -105,7 +105,8 @@ the choice the user made a few seconds ago, so the picker does not show twice
 for one share, and it remembers what an app was last shared with (a monitor's
 name, a window class, no restore data, no token) so a picker can preselect it.
 It never skips the picker for an app whose identity anyone can forge: a host
-app is asked again after those few seconds, "remember" or not. Its own
+app is asked again after those few seconds, "remember" or not, and no app is
+ever handed a restore token (one that an app brings is dropped). Its own
 interface is served only to the shell, the Settings app and our picker
 launcher; a picker of ours reads the requests in progress from it and says what
 the user ticked for "remember" with `Answer` (without an answer, the backend's
