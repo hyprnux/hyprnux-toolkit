@@ -25,9 +25,12 @@ itself (OBS, `persist_mode` 1 or 2) sees the picker at each new session outside
 the same gesture, with its last choice preselected (see
 [Decisions](#decisions)).
 
-**Nothing activates it.** This package ships the binary, a D-Bus service file
-and a systemd user unit for it, but no `.portal` file and no `portals.conf`.
-The portal frontend never calls it until the routing names it (see
+**Nothing activates it.** This package ships the binary, a D-Bus service file,
+a systemd user unit, a `.portal` file (`data/hyprnux-screencast.portal`, which
+only makes the name known to the frontend) and the picker launcher (see [The
+picker launcher](#the-picker-launcher)), but no `portals.conf` and no link for
+xdph's picker. The portal frontend never calls the relay until the routing
+names it, and xdph never runs the launcher until its `PATH` says so (see
 [Hook-up](#hook-up)).
 
 ## What goes over the bus
@@ -209,7 +212,8 @@ never written or handed to anyone.
 The relay logs on stderr (the user's journal) each replay and each file it
 does not read or cannot write. A replay line does not name the app; set
 `HYPRNUX_SCREENCAST_DEBUG=1` in the relay's environment to add the app id (and
-the program of a refused control call).
+the program of a refused control call, and a `Close` the backend did not take,
+see [When the frontend goes away](#when-the-frontend-goes-away)).
 
 - The folder is created `0700`, the file `0600`, written to a temporary file
   next to it, synced, and renamed over the old one.
@@ -228,15 +232,23 @@ name and object, for a picker and a settings page:
 
 | Method | Returns |
 |--------|---------|
-| `PendingRequests()` | `a(sssbusssxs)`, one row per request in progress, the oldest first: `app_id` (cleaned, see below), readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether a preference may be kept for that id, then the preference the relay holds for that app: kind (`0` and empty texts when none), output, window class, readable name, date (unix seconds), and last the request's id |
+| `PendingRequests()` | `a(sssbusssxsuu)`, one row per request in progress, the oldest first: `app_id` (cleaned, see below), readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether a preference may be kept for that id, then the preference the relay holds for that app: kind (`0` and empty texts when none), output, window class, readable name, date (unix seconds), the request's id, the source types the app asked for (`types`) and the phase of the request (`phase`) |
 | `Answer(sb)` | `()`: `request` (an id from `PendingRequests`), `remember` (what the user chose in the picker). Accepted for a request still in progress and listed, once |
 | `RememberedApps()` | `a(sssusssx)`: `app_id` (cleaned, see below), name, icon, kind, output, window class, readable name, saved at (unix seconds) |
 | `Revoke(s)` | `b`: whether there was a preference; also forgets the same-gesture memory |
 | `RevokeAll()` | `u`: how many preferences went |
-| property `version` | `u` = 2 (1 had neither the request id nor `Answer`) |
+| property `version` | `u` = 3 (1 had neither the request id nor `Answer`; 2 had no `types` and no `phase`) |
 
 No reply carries restore data or a token: the relay does not keep any on disk
 and never hands out the one in memory.
+
+**`types` and `phase`.** `types` is the portal's mask of the source types the
+app asked for in `SelectSources` (1 monitor, 2 window, 4 virtual); it is 0 when
+the question is malformed (unknown bits, or none), never a mask that could read
+as "anything". `phase` says which call the row is: 0, `SelectSources`, which is
+where xdph shows its picker, so a request waiting for the user's choice; 1,
+`Start`, the choice is made and the backend is starting the capture, so no
+picker is up for it. A picker takes the oldest row whose phase is 0.
 
 **The app id is cleaned** before it is shown, like every other text these
 replies carry: control characters removed, at most 255 bytes, cut on a
@@ -283,7 +295,7 @@ process id) and serves it only if the user id is the relay's own **and**
 |---------|-----|
 | `/usr/bin/quickshell` | the shell (`hyprnux-shell.service`) |
 | `/usr/bin/hyprnux-settings` | the Settings app |
-| `/usr/lib/hyprnux/hyprnux-screencast-picker` | the launcher of our picker (nothing installs it yet; this is its place) |
+| `/usr/lib/hyprnux/hyprnux-screencast-picker` | the launcher of our picker (see [The picker launcher](#the-picker-launcher)) |
 
 The launcher must be a compiled executable. A script would show as its
 interpreter in `/proc/<pid>/exe` (`/usr/bin/bash`, `/usr/bin/python3`), which
@@ -307,9 +319,10 @@ a program under the plain listed path just as well, so the suffix gives it
 nothing it did not have.
 
 Anyone else gets `AccessDenied`, whatever they ask. Debug builds (never release
-builds: the code is compiled out) read one more path from
-`HYPRNUX_SCREENCAST_TEST_CALLER_EXE`, so the test program can call; the test
-suite needs a debug build for that reason.
+builds: the code is compiled out) read more paths, separated by `:`, from
+`HYPRNUX_SCREENCAST_TEST_CALLER_EXE`, so the test programs can call (the test
+program, and the built launcher); the test suite needs a debug build for that
+reason.
 
 What this is worth, honestly: **a reduction of surface, not a security
 boundary.** A process of the same user can start `quickshell` with a
@@ -372,7 +385,11 @@ and, when a frontend connection is gone, in one step:
 - tells xdph, one best-effort call after the other from a thread of its own,
   to close the requests (a picker xdph shows may then go away) and the sessions
   (a capture that nobody can stop any more ends). A backend that does not answer
-  changes nothing here.
+  changes nothing here; with `HYPRNUX_SCREENCAST_DEBUG=1` the relay writes one
+  line for each `Close` that failed (a request or a session, its path and the
+  error), since a backend that goes on with a picker or a capture nobody can
+  stop is worth knowing about when debugging. Without it, nothing is written:
+  an absent backend is an ordinary case.
 
 "Gone" is: a connection whose own unique name lost its owner (it closed), or the
 frontend's well-known name (`org.freedesktop.portal.Desktop`) leaving its owner,
@@ -394,6 +411,33 @@ hands none to any app), and a token already there is no use through the
 relay: the app presents it in `SelectSources` and the relay drops it. A token
 presented to xdph without the relay in the path is still restored by xdph.
 
+**The one-time purge.** Tokens an earlier routing let the frontend store (xdph's,
+with `persist_mode` 2) stay in that store under their app ids, and xdph restores
+a source without a picker for whoever presents one when the relay is not in
+the path. So, at its first start, the relay empties the `screencast` table of
+the user's permission store
+(`org.freedesktop.impl.portal.PermissionStore`: `List("screencast")`, then one
+`Delete("screencast", id)` for each entry), on a thread of its own, so the
+portal is never delayed by it. Then it writes the marker
+`$XDG_STATE_HOME/hyprnux/screencast-tokens-purged` (`0600`, next to the
+preferences) and does not purge again.
+
+- A failure never keeps the relay from starting. A store that is not on the
+  bus, a `List` or a `Delete` that fails: one line on stderr says the tokens
+  could not be emptied and that the next start will try again, and there is no
+  marker. One entry that will not go does not keep the others: the rest are
+  still deleted.
+- A table that does not exist (the store answers `NotFound`) means nothing was
+  ever stored: the marker is written.
+- The log says how many tokens went and never names one. The relay never reads
+  a token's content.
+- A marker that is a link, or that others could have written, or in a folder
+  others can write in, does not count: the purge runs again, which is harmless.
+- The marker says "done once". A token the portal stores after that is not
+  the relay's business: no app is handed one through the relay (see [No restore
+  token for an app](#no-restore-token-for-an-app)), so nothing new is stored
+  through it.
+
 ## How the picker says "remember"
 
 There are two cases, and `finish_start` tells them apart by whether the
@@ -410,11 +454,16 @@ answer only when the picker printed the remember flag `r`.
 
 The stock xdph picker does not ask the relay and preselects nothing.
 
-**A picker of ours (`Answer`).** It always prints the flag `r`. xdph returns
-restore data only then, and the same-gesture replay needs it (Chrome and
-Electron open two or three sessions for one share, and the user ticked nothing
-for the second and third). So restore data in the answer no longer means the
-user wants to be remembered, and the picker says it explicitly. The whole flow:
+**A picker of ours (`Answer`).** Our launcher prints the flag `r` only after
+its `Answer` succeeded (see [The picker launcher](#the-picker-launcher)). xdph
+returns restore data only then, and the same-gesture replay needs it (Chrome
+and Electron open two or three sessions for one share, and the user ticked
+nothing for the second and third). So restore data in the answer no longer
+means the user wants to be remembered, and the picker says it explicitly. When
+the `Answer` is refused or the relay is absent, the line goes out without the
+flag: nothing is then replayed, the next session shows the picker again, and
+the relay learns nothing from the backend's answer, which carries no restore
+data. The whole flow:
 
 1. xdph runs our picker for a `SelectSources`. The relay has already listed
    the request.
@@ -423,15 +472,17 @@ user wants to be remembered, and the picker says it explicitly. The whole flow:
    the window class). It always lets the user choose. The rows are oldest
    first. A replayed request is never listed (it shows no picker). When several
    requests are in progress the relay cannot tell from the list which one xdph
-   asked the picker about (a `Start` in progress is listed too, though xdph
-   shows no picker for it), so the picker has to pick the row it serves.
+   asked the picker about, so the picker takes the oldest row whose `phase` is
+   0 (waiting for the choice): a `Start` in progress is listed too, though xdph
+   shows no picker for it, and its rows say so.
 3. The user chooses and ticks, or not, "remember" (the picker's own box).
 4. **Before printing anything**, the picker calls
    `Answer(request, remember)`. Once the picker prints its selection xdph
    answers the `SelectSources`, the request is over and an `Answer` would be
    refused.
-5. The picker prints `[SELECTION]r/…`: the flag `r` whatever the box said,
-   then the rest of the line as xdph's picker protocol defines it.
+5. The picker prints `[SELECTION]r/…` when the `Answer` succeeded, the flag `r`
+   whatever the box said, then the rest of the line as xdph's picker protocol
+   defines it. When it did not, it prints `[SELECTION]/…`.
 6. The relay reaches `Start`: `remember = true` writes the preference (the
    chosen source, kind and output or class) when the `Start` succeeds;
    `remember = false` erases the preference. The restore data xdph returns is
@@ -445,6 +496,92 @@ dropped with it. If the exchange got no `Answer` (a picker that does not call
 it, or xdph's own), step 6 is the first case above. An app that brought
 restore data itself is a request like any other (the data is dropped, the
 picker shows) and its `Answer` works as usual.
+
+## The picker launcher
+
+`hyprnux-screencast-picker` (`src/picker/`, a third binary of this package,
+installed at `/usr/lib/hyprnux/hyprnux-screencast-picker`) is what xdph runs
+in place of its own `hyprland-share-picker`. It draws nothing: the shell does,
+and the launcher is the glue that keeps the contract of xdph's picker on one
+side, the shell's socket on the other, and the relay's `Answer` in between.
+
+**What xdph does** (v1.5.0, read from its sources, not observed): for each
+`SelectSources` that needs a choice it runs `hyprland-share-picker` (found
+through its `PATH`) and waits for it, with no time limit, with `--allow-token`
+only when the box should start ticked. It gives two environment variables:
+`XDPH_WINDOW_SHARING_LIST` (windows, `{handle}[HC>]{class}[HT>]{title}[HE>]{map}[HA>]`,
+the handle in decimal) and `XDPH_OUTPUT_SHARING_LIST`
+(screens, `{len}:{name}:{x}:{y}:{w}:{h};`). It reads one line of standard
+output, `[SELECTION]<flags>/<target>`: of the flags only `r` matters, and a
+missing `[SELECTION]` is a cancelled request. The exit code is ignored.
+
+**What the launcher does**, in order:
+
+1. Reads its arguments and the two lists.
+2. Connects to the shell's socket, `$XDG_RUNTIME_DIR/hyprnux-share-picker.sock`,
+   and checks the peer through the kernel (`SO_PEERCRED`): the same user, and
+   `/proc/<pid>/exe` is `/usr/bin/quickshell` (the same rule as [the caller
+   check](#who-may-call-it), the ` (deleted)` suffix included). The check is
+   made before the launcher sends anything, so nothing about the request goes
+   to a process that is not the shell.
+3. Asks the relay, if it is on the bus, for the oldest row of `PendingRequests`
+   whose phase is 0: the app's name and icon, the preference kept for it, the
+   types it asked for, and whether "remember" may be offered. The launcher never
+   starts the relay (it asks the bus whether the name has an owner first). A
+   relay that is absent, or refuses the launcher, or has no such row, means: no
+   app, no preference, no "remember", the lists as they are.
+4. Sends the shell one request (JSON, one line) and waits for its answer.
+5. Checks the choice against the lists, calls `Answer(request, remember)`, and
+   only then prints the line.
+
+**The socket.** One JSON object per line, in each direction, `"v": 1`; a line
+is at most 64 KiB. A message with another version or another `id`, or that does
+not parse, is ignored.
+
+| From | Message |
+|------|---------|
+| launcher | `{"v":1,"id","tokenDefault":bool,"relay":bool,"types":u32,"app":{"name","icon"}\|null,"remembered":{"kind":"screen"\|"window","id":output,"windowClass":class}\|null,"outputs":raw,"windows":raw}` |
+| shell | `{"v":1,"id","shown":true}`, within 2 seconds of the request |
+| shell | then `{"v":1,"id","chosen":{"target","remember"}}`, or `{"v":1,"id","cancelled":true}`, or `{"v":1,"id","busy":true}` |
+| launcher | `{"v":1,"id","close":true}`: the launcher gives up, the shell closes its picker |
+
+`relay` says whether `remember` can mean anything (a row was found and a
+preference may be kept for that app); `outputs` and `windows` are the two raw
+lists, which the shell parses and the launcher only forwards. `tokenDefault`
+is `--allow-token`. `types` is 0 when the relay did not say.
+
+**The choice is validated.** The target is not trusted: it must hold no CR or
+LF and no more than 4096 bytes, and be `screen:<name>` with a name on the screen
+list, or `window:<digits>` with a handle on the window list, and nothing else
+(an app that asked for monitors only does not get a window). `Answer` is
+called first (the value is `remember` of the choice and whether the relay said
+it may be kept); the line is `[SELECTION]r/<target>` only if it succeeded, else
+`[SELECTION]/<target>`. A cancelled request prints nothing and exits 0. A
+choice that is not valid prints nothing, calls no `Answer` and exits 1.
+
+**Fallbacks: sharing must always stay possible.** When the shell cannot take
+part (the socket is absent or refuses, the peer is not the shell, no
+acknowledgement in 2 seconds, `busy`, or the socket closes before the answer)
+the launcher runs xdph's own picker, `/usr/bin/hyprland-share-picker`, by that
+absolute path (never found through `PATH`, which would find the launcher's own
+link), with the same arguments and the same environment. If that program is
+not there, it prints nothing, says so on stderr and exits 1. When no
+acknowledgement came, or `busy` came after it, it sends `close` first, so the
+shell does not leave a picker up. Once the shell acknowledged, the launcher
+waits at most 5 minutes for a choice; after that it sends `close`, prints
+nothing and exits 1, and does not run the second picker (two pickers would be
+two windows to deal with).
+
+**What it writes.** Only the selection line on standard output. Diagnostics
+go to standard error (the journal of xdph's service); anything that names an
+app, a window or a target only with `HYPRNUX_SCREENCAST_DEBUG=1`.
+
+**Test hooks.** Debug builds only (compiled out of release builds), read from
+the environment: `HYPRNUX_SCREENCAST_TEST_SHELL_EXE` (the program accepted as
+the shell, in place of quickshell), `HYPRNUX_SCREENCAST_TEST_ORIGINAL_PICKER`
+(the program run in place of `/usr/bin/hyprland-share-picker`) and
+`HYPRNUX_SCREENCAST_TEST_TIMEOUTS_MS` (relay, acknowledgement and choice
+timeouts, in milliseconds).
 
 ## Options not taken
 
@@ -492,9 +629,11 @@ picker shows) and its `Answer` works as usual.
 
 ## Hook-up
 
-What it takes to put the relay in the path, none of it done here:
+What it takes to put the relay in the path. None of it is done by this
+package: it installs nothing outside its own files and activates nothing.
 
-1. A portal file, for example `hyprnux-screencast.portal`:
+1. The portal file `data/hyprnux-screencast.portal`, installed in
+   `/usr/share/xdg-desktop-portal/portals/`:
 
    ```
    [portal]
@@ -502,36 +641,50 @@ What it takes to put the relay in the path, none of it done here:
    Interfaces=org.freedesktop.impl.portal.ScreenCast;
    ```
 
-   It is not shipped: whether declaring the interface alone would route calls
-   to the relay is not documented, so the routing is left to `portals.conf`
-   only.
+   It only makes the name known to the frontend. It has no `UseIn=`
+   (deprecated): whether declaring the interface alone would route calls to the
+   relay is not documented, so the routing is left to `portals.conf`.
 2. In `hyprland-portals.conf` (hyprnux-os):
    `org.freedesktop.impl.portal.ScreenCast=hyprnux-screencast;hyprland`.
 3. Install the daemon at `/usr/lib/xdg-desktop-portal-hyprnux-screencast`,
    the `.service` file in `/usr/share/dbus-1/services/` and the unit in
    `/usr/lib/systemd/user/`. xdph keeps its own `.portal` and is started by
    D-Bus activation when the relay first calls it.
-4. A picker of ours, if there is one, installed as
-   `/usr/lib/hyprnux/hyprnux-screencast-picker` (the path the caller check
-   lists; a compiled executable, not a script), would call `PendingRequests`
-   to show who is asking and what was chosen last time, `Answer` before it
-   prints its selection (see [How the picker says
-   "remember"](#how-the-picker-says-remember)), and `RememberedApps`/`Revoke`
-   from a settings page.
+4. The picker launcher at `/usr/lib/hyprnux/hyprnux-screencast-picker` (the
+   path the caller check lists; a compiled executable, not a script), and a
+   link to it that xdph finds under its own picker's name:
+
+   ```
+   /usr/lib/hyprnux/xdph-path/hyprland-share-picker -> ../hyprnux-screencast-picker
+   ```
+
+   xdph finds its picker through its `PATH`, so a user service drop-in puts
+   that folder first, for example
+   `/usr/lib/systemd/user/xdg-desktop-portal-hyprland.service.d/hyprnux-picker.conf`:
+
+   ```
+   [Service]
+   Environment=PATH=/usr/lib/hyprnux/xdph-path:/usr/local/sbin:/usr/local/bin:/usr/bin
+   ```
+
+   (the rest of the `PATH` as the service has it). The launcher runs the
+   original by its absolute path, `/usr/bin/hyprland-share-picker`, so the link
+   is never found by itself. Neither the link nor the drop-in is shipped yet:
+   without them xdph runs its own picker, as before. The shell side (the socket
+   `$XDG_RUNTIME_DIR/hyprnux-share-picker.sock`, and the window it draws) is
+   the shell's own work. That `/proc/<pid>/exe` of a program started through
+   the link is the launcher's file, and not the link's, is expected (the
+   kernel resolves it) but not observed (see [Not covered](#not-covered)).
 5. **Harden the systemd unit** (`data/xdg-desktop-portal-hyprnux-screencast.service`),
    once it can be tried for real: `ProtectSystem=` with `ReadWritePaths=` for
    the state folder only, `PrivateTmp=`, `RestrictNamespaces=`,
    `SystemCallFilter=` and `RestrictSUIDSGID=`. Not done in this package: each
    directive can stop the relay from starting or from reaching the bus, its
    state file or the desktop files it reads, and only a real session shows
-   which, so the list is written down here and left for the hook-up.
-6. **Purge the old tokens from the frontend's permission store** at hook-up
-   time. Tokens an earlier routing let the frontend store (xdph's, with
-   `persist_mode` 2) stay there under their app ids, and xdph restores a source
-   without a picker for whoever presents one when the relay is not in the path.
-   The relay drops what an app presents to it, but the store is the frontend's
-   and the relay does not touch it (see [Revocation](#revocation)): clear it
-   once, when the routing changes.
+   which, so the list is written down here and left for after the real trial.
+6. The old tokens of the frontend's permission store need no step of their
+   own: the relay empties them at its first start (see
+   [Revocation](#revocation)).
 
 ## Not covered
 
@@ -561,8 +714,20 @@ What it takes to put the relay in the path, none of it done here:
   picker or ends a capture when told to close its request or its session is
   not observed here.
 - A real picker of ours: the flow of [How the picker says
-  "remember"](#how-the-picker-says-remember) is tested with a fake picker (the
-  test program calls `PendingRequests` and `Answer` while a fake backend holds
-  `SelectSources`). Whether xdph hands back restore data for every selection
-  that carries the flag `r`, and which row a picker serves when several
-  requests are in progress, are not observed here.
+  "remember"](#how-the-picker-says-remember) is tested with the launcher
+  against a fake shell on a socket, a fake original picker and a fake backend
+  that holds `SelectSources`, on a private bus. Whether xdph hands back restore
+  data for every selection that carries the flag `r`, and whether the oldest
+  row waiting for a choice is the request xdph is asking about when several are
+  in progress, are not observed here.
+- The launcher under a real xdph: that xdph runs it through the link and waits
+  for it, that it accepts the line, that `/proc/<pid>/exe` of a program started
+  through a link is the link's target, and the shell's side of the socket (the
+  tests play the shell). The 5-minute and 2-second limits are tested with
+  reduced durations.
+- The permission store: the error it answers for a table that does not exist
+  is taken to be `org.freedesktop.portal.Error.NotFound`, which was not
+  checked against the real store; the purge is tested against a fake store.
+  If the name is another, a store with no such table reads as a failure: no
+  marker is written, the purge is tried again at each start, and it empties the
+  table as soon as there is one.

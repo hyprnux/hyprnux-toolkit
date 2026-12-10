@@ -83,6 +83,8 @@ ones, so a day/night switch is never missed.
 | screen-cast relay daemon | `/usr/lib/xdg-desktop-portal-hyprnux-screencast` |
 | `data/org.freedesktop.impl.portal.desktop.hyprnux.ScreenCast.service` | `/usr/share/dbus-1/services/` |
 | `data/xdg-desktop-portal-hyprnux-screencast.service` | `/usr/lib/systemd/user/` (activated on demand, no `WantedBy`) |
+| `data/hyprnux-screencast.portal` | `/usr/share/xdg-desktop-portal/portals/hyprnux-screencast.portal` |
+| picker launcher | `/usr/lib/hyprnux/hyprnux-screencast-picker` |
 
 ## Routing
 
@@ -110,9 +112,14 @@ ever handed a restore token (one that an app brings is dropped). Its own
 interface is served only to the shell, the Settings app and our picker
 launcher; a picker of ours reads the requests in progress from it and says what
 the user ticked for "remember" with `Answer` (without an answer, the backend's
-own rule applies). It is not routed to: no `.portal` file ships, and nothing
-calls it until `portals.conf` names it. What it keeps, where, who can reach it,
-the options not taken and how to wire it in:
+own rule applies). The launcher, `hyprnux-screencast-picker`, is the program
+xdph would run in place of its own picker: it hands the choice to the shell
+over a socket and falls back to xdph's picker whenever the shell cannot take
+part. At its first start the relay also empties the restore tokens the portal
+frontend stored earlier. It is not routed to: a `.portal` file ships, but
+nothing calls the relay until `portals.conf` names it, and xdph does not run
+the launcher until its `PATH` points to a link for it. What it keeps, where,
+who can reach it, the options not taken and how to wire it in:
 [docs/screencast-relay.md](docs/screencast-relay.md).
 
 ## Testing
@@ -130,5 +137,7 @@ it under `dbus-run-session`, never on your live session bus.
 `tests/screencast_relay.rs` does the same for the relay, between a fake portal
 frontend and a fake backend, with its own state and data folders. It needs a
 debug build (the default of `cargo test`): the relay's control interface only
-serves a closed list of programs, and a debug build alone reads one more from
-an environment variable so the test program can call it.
+serves a closed list of programs, and a debug build alone reads more from an
+environment variable so the test program and the picker launcher can call it.
+The same file runs the launcher against a fake shell on a socket and a fake
+original picker, both set by debug-build-only environment variables.
