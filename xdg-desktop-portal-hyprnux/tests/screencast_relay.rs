@@ -155,6 +155,10 @@ struct Backend {
     /// While set, `SelectSources` waits: where xdph shows its picker.
     held_select: Arc<Mutex<bool>>,
     fail_create: Arc<Mutex<bool>>,
+    /// While set, the answers to `CreateSession` and `SelectSources` carry
+    /// restore data and a persistence mode (a backend that does what no real
+    /// one does, to see that nothing of it reaches the app).
+    leak: Arc<Mutex<bool>>,
 }
 
 /// Yields to the executor once, so a loop can wait without blocking it.
@@ -227,6 +231,21 @@ impl Backend {
     }
 }
 
+impl Backend {
+    /// What `CreateSession` and `SelectSources` answer with: nothing, or in
+    /// the leaking mode a restore token and permanent persistence (plus one
+    /// harmless key of its own, which must come through).
+    fn token_answer(&self) -> HashMap<String, OwnedValue> {
+        let mut results = HashMap::new();
+        if *self.leak.lock().unwrap() {
+            results.insert("restore_data".to_string(), owned(restore_value(666)));
+            results.insert("persist_mode".to_string(), owned(Value::from(2u32)));
+            results.insert("session_id".to_string(), owned(Value::from(5u32)));
+        }
+        results
+    }
+}
+
 /// `v` wrappers peeled off.
 fn plain<'a, 'b>(mut value: &'a Value<'b>) -> &'a Value<'b> {
     while let Value::Value(inner) = value {
@@ -284,7 +303,7 @@ impl Backend {
         if *self.fail_create.lock().unwrap() {
             return Err(zbus::fdo::Error::AccessDenied("not today".to_string()));
         }
-        Ok((0, HashMap::new()))
+        Ok((0, self.token_answer()))
     }
 
     async fn select_sources(
@@ -299,7 +318,7 @@ impl Backend {
         while *self.held_select.lock().unwrap() && Instant::now() < deadline {
             YieldNow(false).await;
         }
-        Ok((0, HashMap::new()))
+        Ok((0, self.token_answer()))
     }
 
     async fn start(
@@ -403,6 +422,7 @@ struct Fixture {
     held: Arc<Mutex<bool>>,
     held_select: Arc<Mutex<bool>>,
     fail_create: Arc<Mutex<bool>>,
+    leak: Arc<Mutex<bool>>,
     /// How the relay is started, now and after a restart.
     options: Options,
     frontend: Connection,
@@ -473,6 +493,7 @@ impl Fixture {
         let held = Arc::new(Mutex::new(false));
         let held_select = Arc::new(Mutex::new(false));
         let fail_create = Arc::new(Mutex::new(false));
+        let leak = Arc::new(Mutex::new(false));
         let backend = options.backend.then(|| {
             let mut builder = zbus::blocking::connection::Builder::address(address.as_str())
                 .unwrap()
@@ -486,6 +507,7 @@ impl Fixture {
                         held: held.clone(),
                         held_select: held_select.clone(),
                         fail_create: fail_create.clone(),
+                        leak: leak.clone(),
                     },
                 )
                 .unwrap();
@@ -550,6 +572,7 @@ impl Fixture {
             held,
             held_select,
             fail_create,
+            leak,
             options,
             frontend,
             closed,
@@ -2077,4 +2100,114 @@ fn sr30_restore_data_an_app_brings_is_dropped_before_the_backend_and_the_picker_
         assert_eq!(select.restore, None, "{app:?}: {select:?}");
     }
     assert_eq!(f.remembered().len(), 1);
+}
+
+/// An answer to `CreateSession` or `SelectSources` that says nothing about
+/// restore data or persistence, with the rest of what the backend put in it.
+fn assert_answer_without_token(results: &HashMap<String, OwnedValue>, what: &str) {
+    assert!(!results.contains_key("restore_data"), "{what}: {results:?}");
+    assert!(!results.contains_key("persist_mode"), "{what}: {results:?}");
+    assert!(
+        results.contains_key("session_id"),
+        "{what}: the rest of the answer must come through: {results:?}"
+    );
+}
+
+#[test]
+fn sr31_a_token_in_a_create_or_select_answer_never_reaches_the_app() {
+    let f = Fixture::start("sr31");
+    f.grant(1, Remember::No);
+    // A backend that puts restore data and permanent persistence in the
+    // answers to `CreateSession` and `SelectSources` (xdph does not).
+    *f.leak.lock().unwrap() = true;
+    let (response, results) = f.create(1, APP).unwrap();
+    assert_eq!(response, 0);
+    assert_answer_without_token(&results, "CreateSession");
+    let (response, results) = f.select(1, APP, &[]).unwrap();
+    assert_eq!(response, 0);
+    assert_answer_without_token(&results, "SelectSources");
+    // The same holds for a request that is the same gesture's replay.
+    f.grant(2, Remember::Transient);
+    f.start_call(1, APP).unwrap();
+    f.create(2, APP).unwrap();
+    let (_, results) = f.select(2, APP, &[]).unwrap();
+    assert_answer_without_token(&results, "a replayed SelectSources");
+    // And the `Start` that follows still says no token, as ever.
+    let (_, results) = f.start_call(2, APP).unwrap();
+    assert_no_token(&results, "Start after answers that leaked");
+}
+
+#[test]
+fn sr32_a_frontend_that_goes_away_takes_its_sessions_requests_and_gestures_with_it() {
+    const OTHER_APP: &str = "org.example.Other";
+    let f = Fixture::start("sr32");
+    f.grant(4242, Remember::Transient);
+    f.share(1, APP, &[]).unwrap();
+    // Another connection that closes is none of the relay's business: the
+    // gesture is still there afterwards.
+    let stranger = zbus::blocking::connection::Builder::address(f.address.as_str())
+        .unwrap()
+        .build()
+        .unwrap();
+    stranger.close().unwrap();
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        f.select_only(2, APP, &[]).restore.is_some(),
+        "a stranger leaving cost the gesture"
+    );
+    // A picker is up for another app, on session 3.
+    let (selecting, _) = f.select_held(3, OTHER_APP, &[]);
+    assert_eq!(f.pending().len(), 1);
+
+    // The frontend lets go of its name on the bus, as it does when it exits,
+    // crashes or is restarted. The relay forgets the request at once, with
+    // the sessions and the gesture, and tells the backend, which may dismiss
+    // its picker and stop what it was capturing.
+    f.frontend.release_name(FRONTEND).unwrap();
+    f.wait_for("the request to be forgotten", || {
+        f.pending().is_empty().then_some(())
+    });
+    let mut closes = f.wait_for("the backend to be told", || {
+        let closes = f.closes();
+        (closes.len() >= 4).then_some(closes)
+    });
+    let mut expected = vec![
+        format!("request-close {}", request(3)),
+        format!("session-close {}", session(1)),
+        format!("session-close {}", session(2)),
+        format!("session-close {}", session(3)),
+    ];
+    expected.sort();
+    closes.sort();
+    assert_eq!(closes, expected);
+    // The session objects are off the bus too.
+    for n in 1..=3 {
+        assert!(
+            f.frontend
+                .call_method(
+                    Some(RELAY),
+                    session(n).as_str(),
+                    Some("org.freedesktop.impl.portal.Session"),
+                    "Close",
+                    &(),
+                )
+                .is_err(),
+            "session {n} is still exported"
+        );
+    }
+
+    // The picker that was up returns when the backend lets it go, and the
+    // relay lists nothing for it.
+    f.release_select(selecting);
+    assert!(f.pending().is_empty());
+
+    // A frontend is back (here the same connection takes the name again). It
+    // cannot go on with the old sessions, and the gesture of the old one is
+    // not replayed for it: the picker shows.
+    f.frontend.request_name(FRONTEND).unwrap();
+    let (name, description) = f.start_call(1, APP).unwrap_err();
+    assert!(name.ends_with("InvalidArgs"), "{name}");
+    assert!(description.contains("no such session"), "{description}");
+    let select = f.select_only(4, APP, &[]);
+    assert_eq!(select.restore, None, "the gesture outlived its frontend");
 }

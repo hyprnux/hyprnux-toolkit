@@ -392,6 +392,12 @@ impl Kept {
         self.forget_preference(app_id)
     }
 
+    /// Forget the same-gesture memory of `app_id`, and only that one: the
+    /// preference stays. True when there was one.
+    pub fn forget_gesture(&mut self, app_id: &str) -> bool {
+        self.gestures.remove(app_id).is_some()
+    }
+
     /// Forget everything; the number of preferences that went.
     pub fn revoke_all(&mut self) -> usize {
         self.gestures.clear();
@@ -1075,6 +1081,33 @@ mod tests {
             kept.decide("a.b", asked(SOURCE_MONITOR, false), t0),
             Verdict::Ask(Why::NothingKept)
         );
+    }
+
+    #[test]
+    fn forgetting_a_gesture_keeps_the_preference_and_other_apps() {
+        let t0 = Instant::now();
+        let mut kept = kept_after_choice(Persist::Always, t0);
+        kept.record(
+            "c.d",
+            Origin::Fresh,
+            Outcome::Granted(Some((monitor_grant(), Persist::Session))),
+            t0,
+            2000,
+        );
+        let ask = asked(SOURCE_MONITOR, false);
+        assert!(replayed(&kept.decide(APP, ask, at(t0, 1))).is_some());
+        assert!(kept.forget_gesture(APP));
+        // The next request of that app meets the picker, with the same
+        // preference for it to preselect; the other app's gesture stays.
+        assert_eq!(
+            kept.decide(APP, ask, at(t0, 1)),
+            Verdict::Ask(Why::NothingKept)
+        );
+        assert!(kept.preference(APP).is_some());
+        assert!(replayed(&kept.decide("c.d", ask, at(t0, 1))).is_some());
+        // Nothing to forget the second time, or for an app never seen.
+        assert!(!kept.forget_gesture(APP));
+        assert!(!kept.forget_gesture("never.seen"));
     }
 
     // -- bounds --

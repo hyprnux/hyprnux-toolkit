@@ -18,14 +18,20 @@
 //! - The backend's answers come back untouched, errors included (name and
 //!   message), with two exceptions that are one rule: the relay never hands
 //!   an app a restore token, since the app id is forgeable. A `Start` answer
-//!   carries no restore data and `persist_mode` 0 ([`withhold_token`]), and
-//!   restore data the app brings in `SelectSources` is dropped before the
-//!   backend sees it, so the picker shows.
+//!   carries no restore data and `persist_mode` 0 ([`withhold_token`]), the
+//!   answers to `CreateSession` and `SelectSources` carry neither
+//!   ([`without_token`]), and restore data the app brings in `SelectSources`
+//!   is dropped before the backend sees it, so the picker shows.
+//! - A session belongs to the frontend connection that created it. When that
+//!   connection goes (or the frontend's name leaves it), the relay forgets its
+//!   sessions, the requests in progress and the same-gesture memory of their
+//!   apps, and tells the backend ([`drop_frontend`]).
 //! - The video never passes through here: the backend's `Start` returns
 //!   PipeWire node ids and the app opens them itself.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use zbus::message::{Header, Message};
@@ -33,7 +39,9 @@ use zbus::names::ErrorName;
 use zbus::zvariant::{ObjectPath, OwnedValue};
 use zbus::{interface, Connection, DBusError};
 
-use crate::decision::{is_trusted_app_id, Asked, Kept, Origin, Outcome, Verdict};
+use crate::decision::{
+    is_trusted_app_id, Asked, Kept, Origin, Outcome, Verdict, GESTURE_WINDOW, MAX_APP_ID_LEN,
+};
 use crate::desktop::Lookup;
 use crate::store::Store;
 use crate::wire;
@@ -171,6 +179,12 @@ struct SessionRec {
     /// `Answer`, for the `Start` that ends this exchange. Taken once, dropped
     /// when the call it was given for fails, is cancelled or ends.
     answer: Option<bool>,
+    /// When the backend granted the last `SelectSources`: the moment the user
+    /// chose. The same-gesture window counts from here, not from the end of
+    /// `Start`, which may come long after (a slow `Start` must not give the
+    /// choice more time). `None` until a `SelectSources` was granted, and
+    /// again after one that was not.
+    chosen_at: Option<Instant>,
 }
 
 impl SessionRec {
@@ -181,6 +195,7 @@ impl SessionRec {
             asked: Asked::INVALID,
             origin: Origin::Fresh,
             answer: None,
+            chosen_at: None,
         }
     }
 }
@@ -199,6 +214,14 @@ impl Pending {
     fn id(&self) -> String {
         format!("req-{}", self.seq)
     }
+}
+
+/// What [`Shared::drop_owner`] forgot: the paths of the sessions and the
+/// handles of the requests in progress, for the backend to be told too.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Dropped {
+    sessions: Vec<String>,
+    requests: Vec<String>,
 }
 
 #[derive(Default)]
@@ -309,6 +332,41 @@ impl Shared {
         self.state().sessions.remove(path)
     }
 
+    /// The frontend connection `owner` is gone: nobody can close, answer or
+    /// start what it opened any more (only the connection that created a
+    /// session may use it). Forgets, in one step, its sessions, the requests
+    /// in progress for them and the same-gesture memory of their apps, and
+    /// says which sessions and requests went. A gesture has no owner of its
+    /// own, but whoever it belongs to has just gone, and a few seconds of
+    /// memory are not worth keeping for a frontend that is not there.
+    fn drop_owner(&self, owner: &str) -> Dropped {
+        let mut state = self.state();
+        let mut sessions = Vec::new();
+        let mut apps = Vec::new();
+        state.sessions.retain(|path, rec| {
+            let mine = rec.owner == owner;
+            if mine {
+                sessions.push(path.clone());
+                apps.push(rec.app_id.clone());
+            }
+            !mine
+        });
+        let mut requests = Vec::new();
+        state.pending.retain(|handle, pending| {
+            let mine = sessions.contains(&pending.session);
+            if mine {
+                requests.push(handle.clone());
+            }
+            !mine
+        });
+        for app in &apps {
+            state.kept.forget_gesture(app);
+        }
+        sessions.sort();
+        requests.sort();
+        Dropped { sessions, requests }
+    }
+
     // -- the decision --
 
     /// What to send the backend for a `SelectSources`: the options without
@@ -350,20 +408,37 @@ impl Shared {
         if let Some(rec) = self.state().sessions.get_mut(session_path) {
             rec.asked = asked;
             rec.origin = origin;
-            // A new question: an answer to an earlier one does not carry over.
+            // A new question: neither an answer to an earlier one nor the
+            // moment of an earlier choice carries over.
             rec.answer = None;
+            rec.chosen_at = None;
         }
         (options, origin)
     }
 
     /// A `SelectSources` ended: an answer given for it stays for the `Start`
-    /// only when the backend granted it (a cancelled or failed call drops it).
+    /// only when the backend granted it (a cancelled or failed call drops it),
+    /// and a grant is the moment the user chose.
     fn finish_select(&self, session_path: &str, result: &Result<Reply, RelayError>) {
-        if matches!(result, Ok((0, _))) {
-            return;
-        }
+        self.finish_select_at(session_path, result, Instant::now());
+    }
+
+    /// [`Self::finish_select`] with the moment the backend's answer came
+    /// back, handed in.
+    fn finish_select_at(
+        &self,
+        session_path: &str,
+        result: &Result<Reply, RelayError>,
+        now: Instant,
+    ) {
+        let granted = matches!(result, Ok((0, _)));
         if let Some(rec) = self.state().sessions.get_mut(session_path) {
-            rec.answer = None;
+            if granted {
+                rec.chosen_at = Some(now);
+            } else {
+                rec.answer = None;
+                rec.chosen_at = None;
+            }
         }
     }
 
@@ -371,10 +446,26 @@ impl Shared {
     /// never carries a restore token, whatever the app asked for and whatever
     /// the backend gave (see [`withhold_token`]), and that holds even for a
     /// session the relay no longer knows.
+    ///
+    /// The same-gesture window of what is learned starts at the user's choice
+    /// (the granted `SelectSources`), not here.
     fn finish_start(
         &self,
         session_path: &str,
         result: Result<Reply, RelayError>,
+    ) -> Result<Reply, RelayError> {
+        self.finish_start_at(session_path, result, Instant::now())
+    }
+
+    /// [`Self::finish_start`] with the moment the `Start` ended, handed in.
+    /// It only matters for a session whose choice has no time (no granted
+    /// `SelectSources` came before): its choice counts as already a whole
+    /// window old, so that no gesture is kept from it.
+    fn finish_start_at(
+        &self,
+        session_path: &str,
+        result: Result<Reply, RelayError>,
+        now: Instant,
     ) -> Result<Reply, RelayError> {
         // The answer is used by this `Start` and no other.
         let rec = self
@@ -392,13 +483,13 @@ impl Shared {
                 Err(e) if e.is_no_answer() => Outcome::NoAnswer,
                 Err(_) => Outcome::Refused,
             };
-            let changed = self.state().kept.record(
-                &rec.app_id,
-                origin,
-                outcome,
-                Instant::now(),
-                wall_seconds(),
-            );
+            let chosen = rec
+                .chosen_at
+                .unwrap_or_else(|| now.checked_sub(GESTURE_WINDOW).unwrap_or(now));
+            let changed =
+                self.state()
+                    .kept
+                    .record(&rec.app_id, origin, outcome, chosen, wall_seconds());
             if changed {
                 self.persist_logged();
             }
@@ -472,11 +563,14 @@ impl Shared {
     // -- the control interface --
 
     /// The readable name and icon of an app: its desktop file's, else the id
-    /// itself and no icon.
+    /// itself (as it is shown, see [`shown`]) and no icon. The desktop file
+    /// is looked up under the id as it came, never the cleaned one: an id
+    /// with a control character in it is not a plain id and finds nothing,
+    /// whatever it looks like once cleaned.
     fn describe(&self, app_id: &str) -> (String, String) {
         let found = self.desktop.find(app_id).unwrap_or_default();
         let name = if found.name.is_empty() {
-            app_id.to_string()
+            shown(app_id)
         } else {
             found.name
         };
@@ -511,7 +605,7 @@ impl Shared {
                     None => (0, String::new(), String::new(), String::new(), 0),
                 };
                 (
-                    app_id,
+                    shown(&app_id),
                     name,
                     icon,
                     remember_allowed,
@@ -534,7 +628,7 @@ impl Shared {
             .map(|e| {
                 let (name, icon) = self.describe(&e.app_id);
                 (
-                    e.app_id,
+                    shown(&e.app_id),
                     name,
                     icon,
                     e.target.kind,
@@ -603,6 +697,14 @@ fn learning_origin(origin: Origin, answer: Option<bool>) -> Origin {
     }
 }
 
+/// An app id as the control interface shows it: without control characters,
+/// at most [`MAX_APP_ID_LEN`] bytes, like every other text it shows. The id
+/// is whatever the frontend was told by the calling app's unit name, and a
+/// picker draws it.
+fn shown(app_id: &str) -> String {
+    wire::clean_text(app_id, MAX_APP_ID_LEN)
+}
+
 /// The relay never hands an app a restore token, so a `Start` answer carries
 /// no `restore_data` and `persist_mode` 0, whatever the app asked for,
 /// whatever the backend gave back and whatever "remember" the user chose: the
@@ -612,11 +714,27 @@ fn learning_origin(origin: Origin, answer: Option<bool>) -> Origin {
 /// answer by then: the backend's restore data serves the same gesture, from
 /// memory, towards the backend only.
 fn withhold_token(response: u32, results: &mut HashMap<String, OwnedValue>) {
-    results.remove("restore_data");
-    results.remove("persist_mode");
+    strip_token(results);
     if response == 0 {
         results.insert("persist_mode".to_string(), OwnedValue::from(0u32));
     }
+}
+
+/// No restore token in an answer: neither `restore_data` nor `persist_mode`.
+fn strip_token(results: &mut HashMap<String, OwnedValue>) {
+    results.remove("restore_data");
+    results.remove("persist_mode");
+}
+
+/// The answer to `CreateSession` or `SelectSources` with no restore token in
+/// it. A backend has no business putting one there (xdph gives restore data
+/// at `Start` only), but the portal frontend would store it for the app all
+/// the same, so the relay does not let one through, whoever the backend is.
+fn without_token(result: Result<Reply, RelayError>) -> Result<Reply, RelayError> {
+    result.map(|(response, mut results)| {
+        strip_token(&mut results);
+        (response, results)
+    })
 }
 
 pub(crate) fn sender_of(header: &Header<'_>) -> Result<String, RelayError> {
@@ -758,7 +876,7 @@ impl ScreenCastRelay {
             self.shared.drop_session(session_path);
             return Err(e);
         }
-        let result = reply_of(
+        let result = without_token(reply_of(
             connection
                 .call_method(
                     Some(UPSTREAM),
@@ -768,7 +886,7 @@ impl ScreenCastRelay {
                     &(&handle, &session_handle, app_id, &options),
                 )
                 .await,
-        );
+        ));
         unexport_request(connection, handle.as_str()).await;
         match &result {
             Ok((0, _)) => {
@@ -828,7 +946,7 @@ impl ScreenCastRelay {
         let result = match export_request(connection, handle.as_str(), &sender).await {
             Err(e) => Err(e),
             Ok(()) => {
-                let answer = reply_of(
+                let answer = without_token(reply_of(
                     connection
                         .call_method(
                             Some(UPSTREAM),
@@ -838,7 +956,7 @@ impl ScreenCastRelay {
                             &(&handle, &session_handle, app_id, &options),
                         )
                         .await,
-                );
+                ));
                 unexport_request(connection, handle.as_str()).await;
                 answer
             }
@@ -1000,6 +1118,65 @@ pub fn closed_upstream(
     true
 }
 
+/// Which connection a `NameOwnerChanged` (`name`, its old owner, its new
+/// owner; unique names, an empty string for none) says can no longer be the
+/// portal frontend we serve: the unique name of a connection that closed
+/// (`name` is its own unique name and has no owner now), or the old owner of
+/// the frontend's well-known name once that name left it (gone, or taken by
+/// another connection). Anything else is none of our business.
+pub fn departed_frontend<'a>(name: &str, old_owner: &'a str, new_owner: &str) -> Option<&'a str> {
+    if old_owner.is_empty() {
+        return None;
+    }
+    let closed = name == old_owner && new_owner.is_empty();
+    let handed_over = name == FRONTEND && new_owner != old_owner;
+    (closed || handed_over).then_some(old_owner)
+}
+
+/// The frontend connection `owner` is gone (see [`departed_frontend`]): the
+/// relay forgets what it held, takes its session objects off the bus, and
+/// tells the backend, so that no picker stays up with nobody to answer it and
+/// no capture goes on with nobody able to stop it. `true` when it held
+/// anything. The backend is told from a thread of its own, one best-effort
+/// call after the other: the thread that reads the bus must not wait for it.
+pub fn drop_frontend(
+    shared: &Shared,
+    connection: &zbus::blocking::Connection,
+    owner: &str,
+) -> bool {
+    let dropped = shared.drop_owner(owner);
+    if dropped == Dropped::default() {
+        return false;
+    }
+    for path in &dropped.sessions {
+        let _ = connection
+            .object_server()
+            .remove::<SessionObj, _>(path.as_str());
+    }
+    let connection = connection.clone();
+    thread::spawn(move || {
+        for handle in &dropped.requests {
+            let _ = connection.call_method(
+                Some(UPSTREAM),
+                handle.as_str(),
+                Some("org.freedesktop.impl.portal.Request"),
+                "Close",
+                &(),
+            );
+        }
+        for path in &dropped.sessions {
+            let _ = connection.call_method(
+                Some(UPSTREAM),
+                path.as_str(),
+                Some(SESSION_INTERFACE),
+                "Close",
+                &(),
+            );
+        }
+    });
+    true
+}
+
 /// The unique name that currently owns the backend's well-known name.
 pub fn upstream_owner(connection: &zbus::blocking::Connection) -> Option<String> {
     connection
@@ -1020,6 +1197,42 @@ pub fn upstream_owner(connection: &zbus::blocking::Connection) -> Option<String>
 mod tests {
     use super::*;
     use crate::decision::{Grant, Persist, Restore, Target, Why, SOURCE_MONITOR, SOURCE_WINDOW};
+    use std::time::Duration;
+    use zbus::zvariant::{Array, StructureBuilder, Value};
+
+    /// The results of a granted `Start` for one monitor, as xdph gives them:
+    /// the stream, restore data naming the output, and `persist_mode` 1 (a
+    /// choice for the same gesture, no "remember").
+    fn start_answer(output: &str) -> HashMap<String, OwnedValue> {
+        let mut props: HashMap<String, Value<'static>> = HashMap::new();
+        props.insert("source_type".to_string(), Value::from(SOURCE_MONITOR));
+        let stream = StructureBuilder::new()
+            .add_field(77u32)
+            .append_field(Value::from(props))
+            .build()
+            .unwrap();
+        let mut streams = Array::new(stream.signature());
+        streams.append(Value::Structure(stream)).unwrap();
+        let mut payload: HashMap<String, Value<'static>> = HashMap::new();
+        payload.insert("output".to_string(), Value::from(output.to_string()));
+        let restore = StructureBuilder::new()
+            .add_field("hyprland".to_string())
+            .add_field(3u32)
+            .append_field(Value::Value(Box::new(Value::from(payload))))
+            .build()
+            .unwrap();
+        let mut results = HashMap::new();
+        results.insert(
+            "streams".to_string(),
+            OwnedValue::try_from(Value::Array(streams)).unwrap(),
+        );
+        results.insert(
+            "restore_data".to_string(),
+            OwnedValue::try_from(Value::Structure(restore)).unwrap(),
+        );
+        results.insert("persist_mode".to_string(), OwnedValue::from(1u32));
+        results
+    }
 
     fn results_with(mode: Option<u32>, restore: bool) -> HashMap<String, OwnedValue> {
         let mut map = HashMap::new();
@@ -1347,6 +1560,223 @@ mod tests {
         assert_eq!(response, 0);
         assert!(!results.contains_key("restore_data"));
         assert_eq!(wire::as_u32(&results["persist_mode"]), Some(0));
+    }
+
+    #[test]
+    fn a_create_or_select_answer_never_carries_a_token_either() {
+        for response in [0, 1, 2] {
+            let mut results = results_with(Some(2), true);
+            results.insert("session_id".to_string(), OwnedValue::from(9u32));
+            let (back, results) = without_token(Ok((response, results))).unwrap();
+            assert_eq!(back, response);
+            assert!(!results.contains_key("restore_data"), "{response}");
+            assert!(!results.contains_key("persist_mode"), "{response}");
+            // Nothing else is touched, and nothing is added.
+            assert_eq!(results.len(), 1);
+            assert!(results.contains_key("session_id"));
+        }
+        // An error is the backend's, name and message as they were.
+        let error = without_token(Err(RelayError::access_denied("no"))).unwrap_err();
+        assert_eq!(error.name, "org.freedesktop.DBus.Error.AccessDenied");
+        assert_eq!(error.description.as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn a_slow_start_does_not_give_the_choice_more_time() {
+        let shared = shared();
+        let app = "org.example.Rec";
+        let ask = Asked {
+            types: SOURCE_MONITOR,
+            multiple: false,
+        };
+        let question = || {
+            let mut options = HashMap::new();
+            options.insert("types".to_string(), OwnedValue::from(SOURCE_MONITOR));
+            options
+        };
+
+        // The user chose at `chosen`, the picker took its time to let `Start`
+        // end: four seconds later, which is nearly the whole window.
+        let chosen = Instant::now();
+        let ended = chosen + Duration::from_secs(4);
+        open(&shared, "/s/1", app);
+        let (_, origin) = shared.plan_select("/s/1", app, question());
+        assert_eq!(origin, Origin::Fresh);
+        shared.finish_select_at("/s/1", &Ok((0, HashMap::new())), chosen);
+        let (_, results) = shared
+            .finish_start_at("/s/1", Ok((0, start_answer("DP-2"))), ended)
+            .unwrap();
+        assert!(!results.contains_key("restore_data"));
+        let verdict = |at: Instant| shared.state().kept.decide(app, ask, at);
+        // Inside five seconds of the choice: the same gesture.
+        let almost = chosen + GESTURE_WINDOW - Duration::from_millis(1);
+        assert!(matches!(verdict(almost), Verdict::Replay { .. }));
+        // Five seconds after the choice is over, though it is only one
+        // second after `Start` ended: the picker shows.
+        assert_eq!(verdict(chosen + GESTURE_WINDOW), Verdict::Ask(Why::TooOld));
+        assert_eq!(
+            verdict(ended + Duration::from_secs(1)),
+            Verdict::Ask(Why::TooOld)
+        );
+
+        // A `Start` that no granted `SelectSources` came before has no
+        // choice to count from: no gesture comes of it, however the backend
+        // answered.
+        let other = "org.example.Other";
+        open(&shared, "/s/2", other);
+        shared.plan_select("/s/2", other, question());
+        shared.finish_select_at("/s/2", &Err(RelayError::failed("cancelled")), chosen);
+        shared
+            .finish_start_at("/s/2", Ok((0, start_answer("DP-2"))), ended)
+            .unwrap();
+        for at in [ended, ended + Duration::from_secs(1)] {
+            let verdict = shared.state().kept.decide(other, ask, at);
+            assert!(matches!(verdict, Verdict::Ask(_)), "{verdict:?}");
+        }
+        // Nor does an earlier grant count for a question that was not
+        // granted, or for a new one: the moment is forgotten.
+        let moment = || shared.state().sessions["/s/1"].chosen_at;
+        shared.finish_select_at("/s/1", &Ok((0, HashMap::new())), chosen);
+        assert_eq!(moment(), Some(chosen));
+        shared.finish_select_at("/s/1", &Err(RelayError::failed("cancelled")), ended);
+        assert_eq!(moment(), None);
+        shared.finish_select_at("/s/1", &Ok((0, HashMap::new())), chosen);
+        shared.plan_select("/s/1", app, question());
+        assert_eq!(moment(), None);
+    }
+
+    #[test]
+    fn an_app_id_is_cleaned_before_a_picker_sees_it() {
+        let shared = shared();
+        let long = "a".repeat(1000);
+        shared
+            .add_pending("/r/1", "org.example.Evil\u{1b}[31m\nName", "/s/1")
+            .unwrap();
+        shared.add_pending("/r/2", &long, "/s/2").unwrap();
+        shared
+            .add_pending("/r/3", "org.example.Fine", "/s/3")
+            .unwrap();
+        let rows = shared.pending_requests();
+        assert_eq!(rows.len(), 3);
+        // No control character, at most the usual length, in the id and in
+        // the name that stands for it when there is no desktop file.
+        assert_eq!(rows[0].0, "org.example.Evil[31mName");
+        assert_eq!(rows[1].0, "a".repeat(MAX_APP_ID_LEN));
+        assert_eq!(rows[2].0, "org.example.Fine");
+        for row in &rows {
+            assert_eq!(row.1, row.0);
+            for text in [&row.0, &row.1] {
+                assert!(!text.chars().any(char::is_control), "{text:?}");
+                assert!(text.len() <= MAX_APP_ID_LEN, "{} bytes", text.len());
+            }
+        }
+        // What may be remembered is decided on the id as it came, not as it
+        // is shown: only the plain one.
+        assert_eq!(
+            rows.iter().map(|r| r.3).collect::<Vec<_>>(),
+            [false, false, true]
+        );
+    }
+
+    #[test]
+    fn a_frontend_that_goes_takes_its_sessions_requests_and_gestures_with_it() {
+        let shared = shared();
+        let (gone, stays) = (":1.7", ":1.8");
+        let (mine, theirs, nobodys) =
+            ("org.example.Mine", "org.example.Theirs", "org.example.None");
+        let open_for = |owner: &str, path: &str, app: &str| {
+            shared
+                .open_session(path, SessionRec::new(owner.to_string(), app.to_string()))
+                .unwrap();
+        };
+        open_for(gone, "/s/1", mine);
+        open_for(gone, "/s/2", mine);
+        open_for(stays, "/s/3", theirs);
+        shared.add_pending("/r/1", mine, "/s/1").unwrap();
+        shared.add_pending("/r/3", theirs, "/s/3").unwrap();
+        // Each of the three apps made a choice a moment ago, and `mine` asked
+        // for it to be remembered.
+        let now = Instant::now();
+        for (app, persist) in [
+            (mine, Persist::Always),
+            (theirs, Persist::Session),
+            (nobodys, Persist::Session),
+        ] {
+            shared.state().kept.record(
+                app,
+                Origin::Fresh,
+                granted(SOURCE_MONITOR, "DP-2", "", persist),
+                now,
+                100,
+            );
+        }
+        let ask = Asked {
+            types: SOURCE_MONITOR | SOURCE_WINDOW,
+            multiple: false,
+        };
+        let replays = |app: &str| {
+            matches!(
+                shared.state().kept.decide(app, ask, now),
+                Verdict::Replay { .. }
+            )
+        };
+        assert!(replays(mine) && replays(theirs) && replays(nobodys));
+
+        let dropped = shared.drop_owner(gone);
+        assert_eq!(
+            dropped,
+            Dropped {
+                sessions: vec!["/s/1".to_string(), "/s/2".to_string()],
+                requests: vec!["/r/1".to_string()],
+            }
+        );
+        // Its sessions are gone (nobody may use them now), the other
+        // frontend's is not.
+        assert!(shared.session_of("/s/1", gone).is_err());
+        assert!(shared.session_of("/s/2", gone).is_err());
+        assert!(shared.session_of("/s/3", stays).is_ok());
+        // Its request is no longer listed for a picker, the other is.
+        let rows = shared.pending_requests();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, theirs);
+        // Its apps' memory of the gesture is gone; the preference it
+        // had made them keep is not, and the others' gestures stay.
+        assert!(!replays(mine));
+        assert!(replays(theirs) && replays(nobodys));
+        assert_eq!(shared.remembered_apps().len(), 1);
+        assert_eq!(shared.remembered_apps()[0].0, mine);
+        // Nothing is left to forget the second time, and a connection that
+        // never held anything changes nothing.
+        assert_eq!(shared.drop_owner(gone), Dropped::default());
+        assert_eq!(shared.drop_owner(":1.99"), Dropped::default());
+        assert!(replays(theirs) && replays(nobodys));
+        assert_eq!(shared.pending_requests().len(), 1);
+    }
+
+    #[test]
+    fn only_a_closed_connection_or_the_frontends_name_leaving_is_a_departure() {
+        for (name, old, new, departed) in [
+            // A connection closed: its own unique name has no owner now.
+            (":1.5", ":1.5", "", Some(":1.5")),
+            // The frontend's name left its owner: gone, or taken over.
+            (FRONTEND, ":1.5", "", Some(":1.5")),
+            (FRONTEND, ":1.5", ":1.6", Some(":1.5")),
+            // A name acquired, a connection opened, nothing changed.
+            (FRONTEND, "", ":1.6", None),
+            (FRONTEND, ":1.5", ":1.5", None),
+            (":1.5", "", ":1.5", None),
+            // Other names, of the frontend's connection or not.
+            ("org.example.Other", ":1.5", "", None),
+            ("org.example.Other", ":1.5", ":1.6", None),
+            (UPSTREAM, ":1.5", "", None),
+            (":1.5", ":1.4", "", None),
+        ] {
+            assert_eq!(
+                departed_frontend(name, old, new),
+                departed,
+                "{name} {old:?} {new:?}"
+            );
+        }
     }
 
     #[test]

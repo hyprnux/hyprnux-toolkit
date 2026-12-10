@@ -49,6 +49,7 @@ fn run() -> anyhow::Result<()> {
         .build()?;
     shared.set_connection(connection.inner().clone());
     exit_with_the_bus(&connection)?;
+    forget_lost_frontend(&connection, shared.clone())?;
     forward_closed(&connection, shared)?;
     // Everything happens on the bus connection's own threads.
     loop {
@@ -75,6 +76,37 @@ fn exit_with_the_bus(connection: &Connection) -> zbus::Result<()> {
         };
         eprintln!("xdg-desktop-portal-hyprnux-screencast: {why}, exiting");
         std::process::exit(0);
+    });
+    Ok(())
+}
+
+/// Forgets what a portal frontend held when it goes away (it exits, crashes
+/// or is restarted), the way the bus says it: `NameOwnerChanged`. Only the
+/// bus daemon's own signals count: the sender is the daemon, which a client
+/// cannot be, or the signal is dropped. Without this, sessions the new
+/// frontend can never close would pile up (only the connection that created
+/// a session may use it) and a picker could stay up with nobody to answer.
+fn forget_lost_frontend(connection: &Connection, shared: Arc<Shared>) -> zbus::Result<()> {
+    let changed = MatchRule::builder()
+        .msg_type(message::Type::Signal)
+        .sender("org.freedesktop.DBus")?
+        .interface("org.freedesktop.DBus")?
+        .member("NameOwnerChanged")?
+        .build();
+    let messages = MessageIterator::for_match_rule(changed, connection, None)?;
+    let connection = connection.clone();
+    thread::spawn(move || {
+        for message in messages {
+            let Ok(message) = message else { break };
+            let Ok((name, old_owner, new_owner)) =
+                message.body().deserialize::<(String, String, String)>()
+            else {
+                continue;
+            };
+            if let Some(owner) = relay::departed_frontend(&name, &old_owner, &new_owner) {
+                relay::drop_frontend(&shared, &connection, owner);
+            }
+        }
     });
     Ok(())
 }
