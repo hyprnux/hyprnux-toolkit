@@ -85,6 +85,8 @@ ones, so a day/night switch is never missed.
 | `data/xdg-desktop-portal-hyprnux-screencast.service` | `/usr/lib/systemd/user/` (activated on demand, no `WantedBy`) |
 | `data/hyprnux-screencast.portal` | `/usr/share/xdg-desktop-portal/portals/hyprnux-screencast.portal` |
 | picker launcher | `/usr/lib/hyprnux/hyprnux-screencast-picker` |
+| a link made at install, to the launcher | `/usr/lib/hyprnux/xdph-path/hyprland-share-picker` (`-> ../hyprnux-screencast-picker`) |
+| `data/hyprnux-picker.conf` | `/usr/lib/systemd/user/xdg-desktop-portal-hyprland.service.d/hyprnux-picker.conf` |
 
 ## Routing
 
@@ -117,10 +119,13 @@ xdph would run in place of its own picker: it hands the choice to the shell
 over a socket and falls back to xdph's picker whenever the shell cannot take
 part. At its first start the relay also empties the restore tokens the portal
 frontend stored earlier. It is not routed to: a `.portal` file ships, but
-nothing calls the relay until `portals.conf` names it, and xdph does not run
-the launcher until its `PATH` points to a link for it. What it keeps, where,
-who can reach it, the options not taken and how to wire it in:
-[docs/screencast-relay.md](docs/screencast-relay.md).
+nothing calls the relay until `portals.conf` names it. The launcher, on the
+other hand, is what xdph runs once it has started again after the install: a
+drop-in of xdph's user service puts a private folder holding one link to it
+first in xdph's `PATH` (nothing is written in the user's folder), and the
+launcher falls back to xdph's own picker whenever the shell cannot take part.
+What it keeps, where, who can reach it, the options not taken and how to wire
+it in: [docs/screencast-relay.md](docs/screencast-relay.md).
 
 ## Testing
 

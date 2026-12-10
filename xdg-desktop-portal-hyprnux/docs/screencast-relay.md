@@ -25,13 +25,15 @@ itself (OBS, `persist_mode` 1 or 2) sees the picker at each new session outside
 the same gesture, with its last choice preselected (see
 [Decisions](#decisions)).
 
-**Nothing activates it.** This package ships the binary, a D-Bus service file,
-a systemd user unit, a `.portal` file (`data/hyprnux-screencast.portal`, which
-only makes the name known to the frontend) and the picker launcher (see [The
-picker launcher](#the-picker-launcher)), but no `portals.conf` and no link for
-xdph's picker. The portal frontend never calls the relay until the routing
-names it, and xdph never runs the launcher until its `PATH` says so (see
-[Hook-up](#hook-up)).
+**Nothing routes to the relay.** This package ships the binary, a D-Bus service
+file, a systemd user unit, a `.portal` file (`data/hyprnux-screencast.portal`,
+which only makes the name known to the frontend), the picker launcher (see [The
+picker launcher](#the-picker-launcher)), and the link and the service drop-in
+that put the launcher in front of xdph's own picker, but no `portals.conf`: the
+portal frontend never calls the relay until the routing names it (see
+[Hook-up](#hook-up)). The launcher is what xdph runs once xdph has started
+again after the install; it falls back to xdph's own picker whenever the shell
+cannot take part, and works without the relay.
 
 ## What goes over the bus
 
@@ -629,11 +631,15 @@ timeouts, in milliseconds).
 
 ## Hook-up
 
-What it takes to put the relay in the path. None of it is done by this
-package: it installs nothing outside its own files and activates nothing.
+What it takes to put the relay and the launcher in the path. The package
+installs the files of steps 1, 3 and 4 and nothing else: no `portals.conf`
+(step 2), no hardening (step 5), no script, no `systemctl`, and nothing is
+written in the user's folder (xdph reads its own picker setting only there,
+`screencopy:custom_picker_binary` of `~/.config/hypr/xdph.conf`, so step 4 goes
+through xdph's `PATH` instead).
 
-1. The portal file `data/hyprnux-screencast.portal`, installed in
-   `/usr/share/xdg-desktop-portal/portals/`:
+1. The portal file `data/hyprnux-screencast.portal`, installed as
+   `/usr/share/xdg-desktop-portal/portals/hyprnux-screencast.portal`:
 
    ```
    [portal]
@@ -645,32 +651,42 @@ package: it installs nothing outside its own files and activates nothing.
    (deprecated): whether declaring the interface alone would route calls to the
    relay is not documented, so the routing is left to `portals.conf`.
 2. In `hyprland-portals.conf` (hyprnux-os):
-   `org.freedesktop.impl.portal.ScreenCast=hyprnux-screencast;hyprland`.
-3. Install the daemon at `/usr/lib/xdg-desktop-portal-hyprnux-screencast`,
-   the `.service` file in `/usr/share/dbus-1/services/` and the unit in
+   `org.freedesktop.impl.portal.ScreenCast=hyprnux-screencast;hyprland`. Not
+   done by this package: it is the one step that makes the frontend call the
+   relay.
+3. The daemon, installed as `/usr/lib/xdg-desktop-portal-hyprnux-screencast`,
+   `data/org.freedesktop.impl.portal.desktop.hyprnux.ScreenCast.service` in
+   `/usr/share/dbus-1/services/` and
+   `data/xdg-desktop-portal-hyprnux-screencast.service` in
    `/usr/lib/systemd/user/`. xdph keeps its own `.portal` and is started by
    D-Bus activation when the relay first calls it.
-4. The picker launcher at `/usr/lib/hyprnux/hyprnux-screencast-picker` (the
-   path the caller check lists; a compiled executable, not a script), and a
-   link to it that xdph finds under its own picker's name:
+4. The picker launcher, installed as `/usr/lib/hyprnux/hyprnux-screencast-picker`
+   (the path the caller check lists; a compiled executable, not a script), and
+   a link to it that xdph finds under its own picker's name, made at install:
 
    ```
    /usr/lib/hyprnux/xdph-path/hyprland-share-picker -> ../hyprnux-screencast-picker
    ```
 
-   xdph finds its picker through its `PATH`, so a user service drop-in puts
-   that folder first, for example
-   `/usr/lib/systemd/user/xdg-desktop-portal-hyprland.service.d/hyprnux-picker.conf`:
+   xdph finds its picker through its `PATH`, so a drop-in of its user service,
+   `data/hyprnux-picker.conf`, installed as
+   `/usr/lib/systemd/user/xdg-desktop-portal-hyprland.service.d/hyprnux-picker.conf`,
+   puts that folder first:
 
    ```
    [Service]
    Environment=PATH=/usr/lib/hyprnux/xdph-path:/usr/local/sbin:/usr/local/bin:/usr/bin
    ```
 
-   (the rest of the `PATH` as the service has it). The launcher runs the
-   original by its absolute path, `/usr/bin/hyprland-share-picker`, so the link
-   is never found by itself. Neither the link nor the drop-in is shipped yet:
-   without them xdph runs its own picker, as before. The shell side (the socket
+   The drop-in belongs to that one service, `xdg-desktop-portal-hyprland.service`,
+   and to no other. The unit xdph installs sets no `Environment=` of its own
+   (read from `xdg-desktop-portal-hyprland` 1.5.0-3), so the line above is the
+   whole `PATH` it gets: the private folder, then the system's folders. A
+   `PATH` the user manager holds is replaced for this service, not extended.
+   The launcher runs the original by its absolute path,
+   `/usr/bin/hyprland-share-picker`, so the link is never found by itself.
+   Remove the package and the link and the drop-in go with it: xdph runs its
+   own picker, as before. The shell side (the socket
    `$XDG_RUNTIME_DIR/hyprnux-share-picker.sock`, and the window it draws) is
    the shell's own work. That `/proc/<pid>/exe` of a program started through
    the link is the launcher's file, and not the link's, is expected (the
@@ -725,6 +741,11 @@ package: it installs nothing outside its own files and activates nothing.
   through a link is the link's target, and the shell's side of the socket (the
   tests play the shell). The 5-minute and 2-second limits are tested with
   reduced durations.
+- The drop-in under a real user manager: that its `Environment=PATH=` replaces
+  the `PATH` the manager holds for xdph's service, that xdph's D-Bus activation
+  goes through that unit (`SystemdService=` in its service file) so that the
+  drop-in applies, and that xdph's child finds the link first. Read from the
+  unit and the service file xdph installs, not observed.
 - The permission store: the error it answers for a table that does not exist
   is taken to be `org.freedesktop.portal.Error.NotFound`, which was not
   checked against the real store; the purge is tested against a fake store.
