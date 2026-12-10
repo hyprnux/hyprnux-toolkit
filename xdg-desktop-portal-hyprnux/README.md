@@ -80,6 +80,9 @@ ones, so a day/night switch is never missed.
 | `data/hyprnux.portal` | `/usr/share/xdg-desktop-portal/portals/hyprnux.portal` |
 | `data/org.freedesktop.impl.portal.desktop.hyprnux.service` | `/usr/share/dbus-1/services/` |
 | `data/xdg-desktop-portal-hyprnux.service` | `/usr/lib/systemd/user/` (activated on demand, no `WantedBy`) |
+| screen-cast relay daemon | `/usr/lib/xdg-desktop-portal-hyprnux-screencast` |
+| `data/org.freedesktop.impl.portal.desktop.hyprnux.ScreenCast.service` | `/usr/share/dbus-1/services/` |
+| `data/xdg-desktop-portal-hyprnux-screencast.service` | `/usr/lib/systemd/user/` (activated on demand, no `WantedBy`) |
 
 ## Routing
 
@@ -94,6 +97,16 @@ With several backends, `Read` takes the first that succeeds, `ReadAll` merges
 per key with the first-listed backend winning, and every backend's
 `SettingChanged` is re-emitted as it is.
 
+## ScreenCast relay
+
+A second daemon, `xdg-desktop-portal-hyprnux-screencast`, relays
+`org.freedesktop.impl.portal.ScreenCast` to the real backend (xdph) and may
+replay a choice the user already made, so the picker does not show twice for
+one share or for an app the user asked to remember. It is not routed to: no
+`.portal` file ships, and nothing calls it until `portals.conf` names it. What
+it keeps, where, who can reach it and how to wire it in:
+[docs/screencast-relay.md](docs/screencast-relay.md).
+
 ## Testing
 
 ```bash
@@ -105,3 +118,6 @@ service activation), runs the built daemon on it with throwaway
 config/state/data directories and a frozen clock, and never touches the
 session bus. It needs `dbus-daemon` installed. To run the daemon by hand, do
 it under `dbus-run-session`, never on your live session bus.
+
+`tests/screencast_relay.rs` does the same for the relay, between a fake portal
+frontend and a fake backend, with its own state and data folders.
