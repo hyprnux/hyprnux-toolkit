@@ -461,6 +461,17 @@ pub struct Invoke {
     pub args: Map<String, Value>,
     /// The interface language tag, for information.
     pub language: String,
+    /// The fixed parameters of the `uses` entry of the page that makes the
+    /// call (`params.with`), present only when the provider is used by a
+    /// page of another app and that page wrote some; `None` when the request
+    /// has no `with`. The values are strings, as the request carries them.
+    ///
+    /// It comes from another app's page, which this provider's author does
+    /// not control: validate it against your own data and refuse any key or
+    /// value you do not know (for instance with `action.unknown`), never read
+    /// it as a path, a command or a key of something else. It selects, it
+    /// grants nothing.
+    pub with: Option<BTreeMap<String, String>>,
 }
 
 /// `invoke`'s answer when it went through: `ok`, and optionally a notice
@@ -615,12 +626,18 @@ fn run(
                 Some(Value::Object(args)) => args.clone(),
                 Some(_) => return Err(internal("\"params.args\" is not an object")),
             };
+            let with = match params.get("with") {
+                None => None,
+                Some(Value::Object(with)) => Some(with_strings(with)?),
+                Some(_) => return Err(internal("\"params.with\" is not an object")),
+            };
             let call = Invoke {
                 action: action.to_string(),
                 list: text("list").map(str::to_string),
                 row: text("row").map(str::to_string),
                 args,
                 language: text("language").unwrap_or("").to_string(),
+                with,
             };
             handler.invoke(&call)?.to_result()
         }
@@ -629,6 +646,21 @@ fn run(
             format!("no op {other:?} in live@1"),
         )),
     }
+}
+
+/// The strings of a request's `with` object; a value that is not a string
+/// makes the request invalid, as a `params.args` that is not an object does.
+fn with_strings(with: &Map<String, Value>) -> Result<BTreeMap<String, String>, LiveError> {
+    let mut strings = BTreeMap::new();
+    for (key, value) in with {
+        let Value::String(text) = value else {
+            return Err(internal(
+                "\"params.with\" holds a value that is not a string",
+            ));
+        };
+        strings.insert(key.clone(), text.clone());
+    }
+    Ok(strings)
 }
 
 /// 1 to `max` bytes without a control character.
@@ -790,6 +822,70 @@ mod tests {
             ]
         );
         assert_eq!(answers[1]["error"]["key"], json!("t.gone"));
+    }
+
+    /// A provider that keeps the calls it is given.
+    #[derive(Default)]
+    struct Recorder {
+        calls: Vec<Invoke>,
+    }
+
+    impl LiveHandler for Recorder {
+        fn snapshot(&mut self, _: &str, _: &str) -> Result<Snapshot, LiveError> {
+            Ok(Snapshot::default())
+        }
+
+        fn invoke(&mut self, call: &Invoke) -> Result<Done, LiveError> {
+            self.calls.push(call.clone());
+            Ok(Done::default())
+        }
+    }
+
+    fn serve_recorder(lines: &[&str]) -> (Recorder, Vec<Value>) {
+        let mut recorder = Recorder::default();
+        let mut input = lines.join("\n");
+        input.push('\n');
+        let mut out = Vec::new();
+        serve_live(input.as_bytes(), &mut out, "rec", "1.0.0", &mut recorder).unwrap();
+        let answers = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        (recorder, answers)
+    }
+
+    #[test]
+    fn an_invoke_carries_the_with_of_the_page_that_uses_the_provider() {
+        let lines = [
+            r#"{"hyprnuxProvider":1,"id":1,"op":"invoke","params":{"action":"apply","args":{},"language":"en","with":{"entry":"demo","mode":"fast"}}}"#,
+            r#"{"hyprnuxProvider":1,"id":2,"op":"invoke","params":{"action":"apply","args":{},"language":"en","with":{}}}"#,
+            r#"{"hyprnuxProvider":1,"id":3,"op":"invoke","params":{"action":"apply","args":{},"language":"en"}}"#,
+        ];
+        let (recorder, answers) = serve_recorder(&lines);
+        assert!(answers.iter().all(|a| a["result"] == json!({"ok": true})));
+        let with: Vec<_> = recorder.calls.iter().map(|c| c.with.clone()).collect();
+        let demo = BTreeMap::from([
+            ("entry".to_string(), "demo".to_string()),
+            ("mode".to_string(), "fast".to_string()),
+        ]);
+        assert_eq!(with, [Some(demo), Some(BTreeMap::new()), None]);
+    }
+
+    #[test]
+    fn a_malformed_with_is_an_invalid_request() {
+        let lines = [
+            r#"{"hyprnuxProvider":1,"id":1,"op":"invoke","params":{"action":"apply","with":{"entry":1}}}"#,
+            r#"{"hyprnuxProvider":1,"id":2,"op":"invoke","params":{"action":"apply","with":{"entry":null}}}"#,
+            r#"{"hyprnuxProvider":1,"id":3,"op":"invoke","params":{"action":"apply","with":["demo"]}}"#,
+            r#"{"hyprnuxProvider":1,"id":4,"op":"invoke","params":{"action":"apply","with":"demo"}}"#,
+            r#"{"hyprnuxProvider":1,"id":5,"op":"invoke","params":{"action":"apply","with":null}}"#,
+        ];
+        let (recorder, answers) = serve_recorder(&lines);
+        assert!(recorder.calls.is_empty(), "no handler sees a bad request");
+        for answer in &answers {
+            assert_eq!(answer["error"]["code"], json!("internal"));
+        }
     }
 
     #[test]
