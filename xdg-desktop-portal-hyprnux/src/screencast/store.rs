@@ -1,0 +1,664 @@
+//! The one file the relay writes: the choices a user asked to remember.
+//!
+//! `$XDG_STATE_HOME/hyprnux/screencast-relay.json`, written 0600 in a folder
+//! created 0700, replaced atomically (a temporary file next to it, synced,
+//! then renamed over it). Only this process's own user may own the folder or
+//! the file, and neither may be reachable by another user: otherwise the file
+//! is not read and not written. The file is versioned, bounded (entries, size
+//! of each field, size of the whole), and read tolerantly: anything unreadable
+//! means nothing is remembered, never an error for the caller.
+//!
+//! It holds, per app: the app id, the question the user answered (types,
+//! multiple), the type and readable name of the chosen target, the date, and
+//! the backend's opaque restore data. No image, no window content.
+
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use serde_json::{json, Map, Value};
+
+use crate::decision::{
+    bound, Asked, Grant, Remembered, Restore, MAX_APP_ID_LEN, MAX_PROVIDER_LEN, MAX_REMEMBERED,
+    MAX_RESTORE_DATA, MAX_TARGET_NAME_LEN,
+};
+use crate::wire::clean_text;
+
+pub const FILE_NAME: &str = "screencast-relay.json";
+pub const FORMAT_VERSION: u64 = 1;
+/// A bigger file is not read: it is not ours. (64 entries of at most a few
+/// KiB each stay well under it.)
+pub const MAX_FILE_BYTES: u64 = 256 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct Store {
+    dir: PathBuf,
+}
+
+impl Store {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// `$XDG_STATE_HOME/hyprnux`, or `None` when no state folder is known.
+    pub fn default_location() -> Option<Self> {
+        hyprnux_appearance::xdg::state_home().map(|state| Self::new(state.join("hyprnux")))
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.dir.join(FILE_NAME)
+    }
+
+    /// What the file remembers. Nothing at all when it is absent, unreadable,
+    /// too big, of another version, damaged, or not private to this user;
+    /// the reason is logged except for plain absence.
+    pub fn load(&self) -> Vec<Remembered> {
+        match self.read() {
+            Ok(Some(bytes)) => decode(&bytes),
+            Ok(None) => Vec::new(),
+            Err(why) => {
+                eprintln!(
+                    "xdg-desktop-portal-hyprnux-screencast: not reading {}: {why}",
+                    self.path().display()
+                );
+                Vec::new()
+            }
+        }
+    }
+
+    fn read(&self) -> io::Result<Option<Vec<u8>>> {
+        match fs::symlink_metadata(&self.dir) {
+            Ok(meta) => check_dir(&meta)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+        let file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(self.path())
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let meta = file.metadata()?;
+        check_file(&meta)?;
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(invalid("the file is too big"));
+        }
+        Ok(Some(bytes))
+    }
+
+    /// Replace the file with `entries`: the whole file or nothing, 0600.
+    pub fn save(&self, entries: &[Remembered]) -> io::Result<()> {
+        self.ensure_dir()?;
+        let bytes = encode(entries);
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(invalid("the entries do not fit the size bound"));
+        }
+        let tmp = self.dir.join(format!(
+            ".{FILE_NAME}.{}.{}.tmp",
+            std::process::id(),
+            NEXT_TMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        let result = write_private(&tmp, &bytes).and_then(|()| fs::rename(&tmp, self.path()));
+        match result {
+            Ok(()) => {
+                // Best effort: make the rename itself durable.
+                if let Ok(dir) = File::open(&self.dir) {
+                    let _ = dir.sync_all();
+                }
+                Ok(())
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                Err(e)
+            }
+        }
+    }
+
+    /// The folder, created 0700 when missing; refused when it is not ours or
+    /// another user could write in it.
+    fn ensure_dir(&self) -> io::Result<()> {
+        match fs::symlink_metadata(&self.dir) {
+            Ok(meta) => check_dir(&meta),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(&self.dir)?;
+                check_dir(&fs::symlink_metadata(&self.dir)?)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+static NEXT_TMP: AtomicU32 = AtomicU32::new(0);
+
+fn invalid(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, what.to_string())
+}
+
+fn denied(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, what.to_string())
+}
+
+fn euid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// A real folder (not a link), ours, that no other user can write in.
+fn check_dir(meta: &fs::Metadata) -> io::Result<()> {
+    if !meta.is_dir() {
+        return Err(denied("the state folder is not a plain folder"));
+    }
+    if meta.uid() != euid() {
+        return Err(denied("the state folder belongs to another user"));
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Err(denied("the state folder is writable by others"));
+    }
+    Ok(())
+}
+
+/// A regular file, ours, that no other user can read or write.
+fn check_file(meta: &fs::Metadata) -> io::Result<()> {
+    if !meta.is_file() {
+        return Err(denied("not a regular file"));
+    }
+    if meta.uid() != euid() {
+        return Err(denied("the file belongs to another user"));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(denied("the file is reachable by others"));
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(invalid("the file is too big"));
+    }
+    Ok(())
+}
+
+/// A new file at `path`, mode 0600, never through a link, with `bytes`
+/// written and synced. A stale file of that name (a crashed run's) is
+/// removed once.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let open = || {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+    };
+    let mut file = match open() {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            fs::remove_file(path)?;
+            open()?
+        }
+        other => other?,
+    };
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// The file's text for `entries`.
+pub fn encode(entries: &[Remembered]) -> Vec<u8> {
+    let list: Vec<Value> = entries
+        .iter()
+        .map(|e| {
+            json!({
+                "app_id": e.app_id,
+                "asked_types": e.grant.asked.types,
+                "asked_multiple": e.grant.asked.multiple,
+                "target_type": e.grant.target_type,
+                "target_name": e.grant.target_name,
+                "saved_at": e.saved_at,
+                "provider": e.grant.restore.provider,
+                "provider_version": e.grant.restore.version,
+                "data": hex(&e.grant.restore.data),
+            })
+        })
+        .collect();
+    let mut bytes = serde_json::to_vec_pretty(&json!({
+        "version": FORMAT_VERSION,
+        "entries": list,
+    }))
+    .unwrap_or_default();
+    bytes.push(b'\n');
+    bytes
+}
+
+/// What `bytes` remembers: every entry that is well formed, bounded, at most
+/// one per app. Anything else is dropped, the whole file when it is not a
+/// version-1 document.
+pub fn decode(bytes: &[u8]) -> Vec<Remembered> {
+    let Ok(Value::Object(root)) = serde_json::from_slice::<Value>(bytes) else {
+        return Vec::new();
+    };
+    if root.get("version").and_then(Value::as_u64) != Some(FORMAT_VERSION) {
+        return Vec::new();
+    }
+    let Some(Value::Array(list)) = root.get("entries") else {
+        return Vec::new();
+    };
+    bound(
+        list.iter()
+            .take(MAX_REMEMBERED * 4)
+            .filter_map(entry_from_json)
+            .collect(),
+    )
+}
+
+fn entry_from_json(value: &Value) -> Option<Remembered> {
+    let entry: &Map<String, Value> = value.as_object()?;
+    let text = |key: &str, max: usize| -> Option<String> {
+        let s = entry.get(key)?.as_str()?;
+        (s.len() <= max).then(|| s.to_string())
+    };
+    let number = |key: &str| entry.get(key)?.as_u64();
+    let small = |key: &str| u32::try_from(number(key)?).ok();
+    let target_name = text("target_name", MAX_TARGET_NAME_LEN)?;
+    Some(Remembered {
+        app_id: text("app_id", MAX_APP_ID_LEN)?,
+        grant: Grant {
+            asked: Asked {
+                types: small("asked_types")?,
+                multiple: entry.get("asked_multiple")?.as_bool()?,
+            },
+            target_type: small("target_type")?,
+            // Written clean; a hand-edited name is cleaned again.
+            target_name: clean_text(&target_name, MAX_TARGET_NAME_LEN),
+            restore: Restore {
+                provider: text("provider", MAX_PROVIDER_LEN)?,
+                version: small("provider_version")?,
+                data: unhex(entry.get("data")?.as_str()?, MAX_RESTORE_DATA)?,
+            },
+        },
+        saved_at: number("saved_at")?,
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+fn unhex(text: &str, max_bytes: usize) -> Option<Vec<u8>> {
+    let digits = text.as_bytes();
+    if digits.len() % 2 != 0 || digits.len() / 2 > max_bytes {
+        return None;
+    }
+    let value = |d: u8| -> Option<u8> {
+        match d {
+            b'0'..=b'9' => Some(d - b'0'),
+            b'a'..=b'f' => Some(d - b'a' + 10),
+            _ => None,
+        }
+    };
+    digits
+        .chunks(2)
+        .map(|pair| Some(value(pair[0])? << 4 | value(pair[1])?))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decision::{SOURCE_MONITOR, SOURCE_WINDOW};
+    use hyprnux_appearance::testing::ScratchDir;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn entry(app: &str, saved_at: u64) -> Remembered {
+        Remembered {
+            app_id: app.to_string(),
+            grant: Grant {
+                asked: Asked {
+                    types: SOURCE_MONITOR | SOURCE_WINDOW,
+                    multiple: false,
+                },
+                target_type: SOURCE_MONITOR,
+                target_name: "DP-2".to_string(),
+                restore: Restore {
+                    provider: "hyprland".to_string(),
+                    version: 3,
+                    data: vec![0, 1, 0xab, 0xff],
+                },
+            },
+            saved_at,
+        }
+    }
+
+    fn mode(path: &Path) -> u32 {
+        fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    fn fresh(label: &str) -> (ScratchDir, Store) {
+        let scratch = ScratchDir::new(label);
+        let store = Store::new(scratch.path().join("state").join("hyprnux"));
+        (scratch, store)
+    }
+
+    /// A store whose folder exists with the right rights.
+    fn existing(label: &str) -> (ScratchDir, Store) {
+        let (scratch, store) = fresh(label);
+        store.ensure_dir().unwrap();
+        (scratch, store)
+    }
+
+    // -- format --
+
+    #[test]
+    fn the_format_is_stable() {
+        // A version-1 file as written today must keep reading.
+        let text = r#"{
+          "version": 1,
+          "entries": [{
+            "app_id": "org.example.Recorder",
+            "asked_types": 3,
+            "asked_multiple": false,
+            "target_type": 1,
+            "target_name": "DP-2",
+            "saved_at": 1765324800,
+            "provider": "hyprland",
+            "provider_version": 3,
+            "data": "0001abff"
+          }]
+        }"#;
+        assert_eq!(
+            decode(text.as_bytes()),
+            vec![entry("org.example.Recorder", 1_765_324_800)]
+        );
+    }
+
+    #[test]
+    fn encode_then_decode_is_the_identity_and_is_pretty_json() {
+        let entries = vec![entry("b.b", 5), entry("a.a", 9)];
+        let bytes = encode(&entries);
+        assert!(bytes.ends_with(b"\n"));
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["version"], 1);
+        let mut back = decode(&bytes);
+        back.sort_by_key(|e| e.saved_at);
+        assert_eq!(back, vec![entry("b.b", 5), entry("a.a", 9)]);
+        // Nothing but what the brief lists is in there: no image data.
+        let keys: std::collections::BTreeSet<_> = json["entries"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        let expected: std::collections::BTreeSet<_> = [
+            "app_id",
+            "asked_types",
+            "asked_multiple",
+            "target_type",
+            "target_name",
+            "saved_at",
+            "provider",
+            "provider_version",
+            "data",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(keys, expected);
+    }
+
+    #[test]
+    fn hex_round_trips_and_refuses_junk() {
+        assert_eq!(
+            unhex(&hex(&[0, 15, 16, 255]), 8),
+            Some(vec![0, 15, 16, 255])
+        );
+        assert_eq!(unhex("", 8), Some(vec![]));
+        for bad in ["a", "zz", "0G", "AB", "0x", "00 0"] {
+            assert_eq!(unhex(bad, 8), None, "{bad:?}");
+        }
+        assert_eq!(unhex("00000000", 3), None);
+    }
+
+    // -- tolerant reading --
+
+    #[test]
+    fn garbage_means_nothing_is_remembered() {
+        for bytes in [
+            &b""[..],
+            b"not json",
+            b"{",
+            b"[]",
+            b"null",
+            b"{\"version\":2,\"entries\":[]}",
+            b"{\"version\":\"1\",\"entries\":[]}",
+            b"{\"version\":1}",
+            b"{\"version\":1,\"entries\":{}}",
+            b"\xff\xfe\x00garbage",
+        ] {
+            assert!(decode(bytes).is_empty(), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn bad_entries_are_dropped_and_good_ones_kept() {
+        let good = |app: &str| {
+            json!({"app_id": app, "asked_types": 1, "asked_multiple": false,
+                   "target_type": 1, "target_name": "x", "saved_at": 1,
+                   "provider": "p", "provider_version": 1, "data": "00"})
+        };
+        let mut wrong_type = good("w.t");
+        wrong_type["asked_types"] = json!("1");
+        let mut no_provider = good("n.p");
+        no_provider.as_object_mut().unwrap().remove("provider");
+        let mut bad_hex = good("b.h");
+        bad_hex["data"] = json!("zz");
+        let mut bad_target = good("b.t");
+        bad_target["target_type"] = json!(3);
+        let mut outside = good("o.s");
+        outside["asked_types"] = json!(2);
+        let mut huge_version = good("h.v");
+        huge_version["provider_version"] = json!(u64::MAX);
+        let doc = json!({"version": 1, "entries": [
+            good("ok.one"), 3, "x", null, wrong_type, no_provider, bad_hex,
+            bad_target, outside, huge_version, good("../evil"), good(""), good("ok.two")]});
+        let mut apps: Vec<String> = decode(doc.to_string().as_bytes())
+            .into_iter()
+            .map(|e| e.app_id)
+            .collect();
+        apps.sort();
+        assert_eq!(apps, vec!["ok.one", "ok.two"]);
+    }
+
+    #[test]
+    fn a_hand_edited_name_is_cleaned_and_a_long_one_dropped() {
+        let doc = |name: &str| {
+            json!({"version": 1, "entries": [{
+                "app_id": "a.b", "asked_types": 1, "asked_multiple": false,
+                "target_type": 1, "target_name": name, "saved_at": 1,
+                "provider": "p", "provider_version": 1, "data": "00"}]})
+            .to_string()
+        };
+        assert_eq!(
+            decode(doc("DP\u{7}-1").as_bytes())[0].grant.target_name,
+            "DP-1"
+        );
+        assert!(decode(doc(&"n".repeat(MAX_TARGET_NAME_LEN + 1)).as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn the_entry_count_is_bounded_on_read() {
+        let entries: Vec<Value> = (0..(MAX_REMEMBERED * 3))
+            .map(|i| {
+                json!({"app_id": format!("app.n{i}"), "asked_types": 1,
+                       "asked_multiple": false, "target_type": 1,
+                       "target_name": "", "saved_at": i, "provider": "p",
+                       "provider_version": 1, "data": "00"})
+            })
+            .collect();
+        let read = decode(
+            json!({"version": 1, "entries": entries})
+                .to_string()
+                .as_bytes(),
+        );
+        assert!(read.len() <= MAX_REMEMBERED);
+        assert!(!read.is_empty());
+    }
+
+    #[test]
+    fn a_payload_over_the_bound_is_dropped_on_read() {
+        let doc = json!({"version": 1, "entries": [{
+            "app_id": "a.b", "asked_types": 1, "asked_multiple": false,
+            "target_type": 1, "target_name": "", "saved_at": 1, "provider": "p",
+            "provider_version": 1, "data": "00".repeat(MAX_RESTORE_DATA + 1)}]});
+        assert!(decode(doc.to_string().as_bytes()).is_empty());
+    }
+
+    // -- the file on disk --
+
+    #[test]
+    fn save_creates_a_private_folder_and_file_and_load_reads_it_back() {
+        let (_scratch, store) = fresh("store-save");
+        assert!(store.load().is_empty(), "absent folder: nothing");
+        store.save(&[entry("a.a", 1), entry("b.b", 2)]).unwrap();
+        assert_eq!(mode(&store.dir), 0o700);
+        assert_eq!(mode(&store.path()), 0o600);
+        let mut back = store.load();
+        back.sort_by_key(|e| e.saved_at);
+        assert_eq!(back, vec![entry("a.a", 1), entry("b.b", 2)]);
+    }
+
+    #[test]
+    fn save_leaves_no_temporary_file_and_replaces_in_place() {
+        let (_scratch, store) = existing("store-atomic");
+        store.save(&[entry("a.a", 1)]).unwrap();
+        store.save(&[entry("c.c", 3)]).unwrap();
+        let names: Vec<String> = fs::read_dir(&store.dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec![FILE_NAME.to_string()]);
+        assert_eq!(store.load(), vec![entry("c.c", 3)]);
+        assert_eq!(mode(&store.path()), 0o600);
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_previous_file_and_leaves_no_temporary() {
+        let (_scratch, store) = existing("store-failed");
+        store.save(&[entry("a.a", 1)]).unwrap();
+        // The folder loses its write bit: the temporary file cannot be made.
+        fs::set_permissions(&store.dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let failed = store.save(&[entry("b.b", 2)]);
+        fs::set_permissions(&store.dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(failed.is_err());
+        assert_eq!(store.load(), vec![entry("a.a", 1)]);
+        let names: Vec<_> = fs::read_dir(&store.dir).unwrap().collect();
+        assert_eq!(names.len(), 1);
+    }
+
+    #[test]
+    fn a_stale_temporary_of_the_same_name_does_not_block_the_write() {
+        let (_scratch, store) = existing("store-stale");
+        let stale = store.dir.join(".stale.tmp");
+        fs::write(&stale, b"leftover").unwrap();
+        write_private(&stale, b"fresh").unwrap();
+        assert_eq!(fs::read(&stale).unwrap(), b"fresh");
+        assert_eq!(mode(&stale), 0o600);
+        // A link left under that name is replaced, never written through.
+        let target = store.dir.join("target");
+        fs::write(&target, b"untouched").unwrap();
+        let link = store.dir.join(".link.tmp");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        write_private(&link, b"fresh").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"untouched");
+        assert_eq!(fs::read(&link).unwrap(), b"fresh");
+    }
+
+    #[test]
+    fn a_corrupt_file_reads_as_nothing_and_is_replaced_by_the_next_save() {
+        let (_scratch, store) = existing("store-corrupt");
+        write_private(&store.path(), b"{ this is not json").unwrap();
+        assert!(store.load().is_empty());
+        store.save(&[entry("a.a", 1)]).unwrap();
+        assert_eq!(store.load(), vec![entry("a.a", 1)]);
+    }
+
+    #[test]
+    fn a_file_reachable_by_others_is_not_read() {
+        let (_scratch, store) = existing("store-open-file");
+        store.save(&[entry("a.a", 1)]).unwrap();
+        for open in [0o640, 0o644, 0o604, 0o666] {
+            fs::set_permissions(store.path(), fs::Permissions::from_mode(open)).unwrap();
+            assert!(store.load().is_empty(), "{open:o}");
+        }
+        fs::set_permissions(store.path(), fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(store.load().len(), 1, "owner-only read stays fine");
+    }
+
+    #[test]
+    fn a_folder_others_can_write_in_is_neither_read_nor_written() {
+        let (_scratch, store) = existing("store-open-dir");
+        store.save(&[entry("a.a", 1)]).unwrap();
+        for open in [0o770, 0o707, 0o777, 0o722] {
+            fs::set_permissions(&store.dir, fs::Permissions::from_mode(open)).unwrap();
+            assert!(store.load().is_empty(), "{open:o}");
+            assert!(store.save(&[entry("b.b", 2)]).is_err(), "{open:o}");
+        }
+        // Readable by others but not writable (the usual 0755) is accepted.
+        fs::set_permissions(&store.dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(store.load().len(), 1);
+    }
+
+    #[test]
+    fn a_linked_file_or_folder_is_refused() {
+        let (scratch, store) = existing("store-links");
+        let elsewhere = scratch.path().join("elsewhere.json");
+        fs::write(&elsewhere, encode(&[entry("evil.app", 1)])).unwrap();
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, store.path()).unwrap();
+        assert!(store.load().is_empty(), "a symlinked file is not followed");
+        // A save replaces the link itself, not what it points to.
+        store.save(&[entry("a.a", 1)]).unwrap();
+        assert_eq!(store.load(), vec![entry("a.a", 1)]);
+        assert!(fs::read_to_string(&elsewhere).unwrap().contains("evil.app"));
+
+        let linked = scratch.path().join("linked");
+        std::os::unix::fs::symlink(&store.dir, &linked).unwrap();
+        let through_link = Store::new(linked);
+        assert!(through_link.load().is_empty());
+        assert!(through_link.save(&[entry("x.x", 1)]).is_err());
+    }
+
+    #[test]
+    fn a_file_over_the_size_bound_is_not_read() {
+        let (_scratch, store) = existing("store-big");
+        let mut big = encode(&[entry("a.a", 1)]);
+        big.resize(MAX_FILE_BYTES as usize + 1, b' ');
+        write_private(&store.path(), &big).unwrap();
+        assert!(store.load().is_empty());
+    }
+
+    #[test]
+    fn something_that_is_not_a_file_is_not_read() {
+        let (_scratch, store) = existing("store-dir-as-file");
+        fs::create_dir(store.path()).unwrap();
+        assert!(store.load().is_empty());
+        assert!(store.save(&[entry("a.a", 1)]).is_err());
+    }
+
+    #[test]
+    fn a_save_that_would_not_fit_is_refused_whole() {
+        let (_scratch, store) = existing("store-too-many");
+        store.save(&[entry("a.a", 1)]).unwrap();
+        let mut huge = entry("big.one", 2);
+        huge.grant.target_name = "n".repeat(MAX_FILE_BYTES as usize);
+        assert!(store.save(&[huge]).is_err());
+        assert_eq!(store.load(), vec![entry("a.a", 1)]);
+    }
+}

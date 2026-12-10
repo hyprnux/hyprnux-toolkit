@@ -1,0 +1,18 @@
+[Unit]
+Description=Portal service (Hyprnux screen-cast relay)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.hyprnux.ScreenCast
+ExecStart=/usr/lib/xdg-desktop-portal-hyprnux-screencast
+Restart=on-failure
+# It talks on the session bus, reads desktop files, and writes one file under
+# $XDG_STATE_HOME/hyprnux. It opens no network socket and no PipeWire stream.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

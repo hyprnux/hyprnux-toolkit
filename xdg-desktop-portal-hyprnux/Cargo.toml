@@ -10,6 +10,13 @@ description = "xdg-desktop-portal Settings backend publishing Hyprnux's appearan
 name = "xdg-desktop-portal-hyprnux"
 path = "src/main.rs"
 
+# The ScreenCast relay, a second daemon of its own (see
+# docs/screencast-relay.md). Nothing activates it until the portal routing
+# names it.
+[[bin]]
+name = "xdg-desktop-portal-hyprnux-screencast"
+path = "src/screencast/main.rs"
+
 [dependencies]
 # The one source of truth for what the desktop looks like: the same
 # appearance.json cascade, day/night evaluation and accent resolution every

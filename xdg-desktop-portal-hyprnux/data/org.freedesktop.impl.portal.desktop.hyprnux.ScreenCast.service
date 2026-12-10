@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.hyprnux.ScreenCast
+Exec=/usr/lib/xdg-desktop-portal-hyprnux-screencast
+SystemdService=xdg-desktop-portal-hyprnux-screencast.service
