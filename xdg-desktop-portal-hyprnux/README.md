@@ -107,9 +107,11 @@ name, a window class, no restore data, no token) so a picker can preselect it.
 It never skips the picker for an app whose identity anyone can forge: a host
 app is asked again after those few seconds, "remember" or not. Its own
 interface is served only to the shell, the Settings app and our picker
-launcher. It is not routed to: no `.portal` file ships, and nothing calls it
-until `portals.conf` names it. What it keeps, where, who can reach it, the
-options not taken and how to wire it in:
+launcher; a picker of ours reads the requests in progress from it and says what
+the user ticked for "remember" with `Answer` (without an answer, the backend's
+own rule applies). It is not routed to: no `.portal` file ships, and nothing
+calls it until `portals.conf` names it. What it keeps, where, who can reach it,
+the options not taken and how to wire it in:
 [docs/screencast-relay.md](docs/screencast-relay.md).
 
 ## Testing

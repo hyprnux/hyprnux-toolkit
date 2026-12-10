@@ -97,8 +97,10 @@ are two memories, both keyed by the app id the frontend gives:
 | `types` or `multiple` differ from the question the last choice answered, or are malformed | the picker shows |
 | a same-app session opens less than 5 s after the user's choice, same question | the choice is replayed to xdph from memory (its restore data in `SelectSources`, `persist_mode` 2): no picker |
 | any other request of a host app (after 5 s, after a restart, any other time) | the picker shows, whatever the preference says |
-| the user chose with "remember" on | the preference is written (kind, output or window class, readable name, date) |
-| the user chose with "remember" off | the preference is erased |
+| the user chose in xdph's own picker (no `Answer`), with "remember" on (restore data with `persist_mode` 2 in the `Start` answer) | the preference is written (kind, output or window class, readable name, date) |
+| the same, with "remember" off (no restore data, or a lower mode) | the preference is erased |
+| the user chose in a picker of ours that called `Answer(request, remember)` | the answer decides: `true` writes the preference when the `Start` succeeds, `false` erases it and the app is handed no persistence. The restore data the backend returns serves the same gesture only (memory, 5 s) and says nothing about "remember" |
+| the `Start` is cancelled, refused or gets no answer after an `Answer` | the answer is dropped: nothing is written, nothing is erased |
 | xdph refuses or the user cancels a replayed `Start` | the same-gesture memory is erased; the preference stays |
 | the user cancels a fresh choice, or xdph refuses it | nothing is learned, nothing is erased |
 | xdph does not answer (gone, no reply) | the error is returned as it is, nothing is learned, nothing is erased |
@@ -108,7 +110,14 @@ ever remembered. A `Start` answer never promises the app more persistence than
 the app asked, whoever chose: without `persist_mode` the `restore_data` and
 `persist_mode` are removed from the answer; with a mode lower than xdph's, the
 mode is brought down. The restore data xdph hands back after "remember" is for
-the relay to read, not for an app that did not ask for it.
+the relay to read, not for an app that did not ask for it. The same holds for a
+picker of ours, which always asks xdph for restore data (see [How the picker
+says "remember"](#how-the-picker-says-remember)): it is now the usual case, so
+an app that asked for no persistence gets none, whatever the answer, and an app
+that asked for some gets none either when the user answered "do not remember"
+(otherwise the portal frontend would store the restore data as a permission the
+user declined), and neither do the sessions that replay such a choice within
+the same gesture: the gesture remembers that it was declined.
 
 ### The bound of the same gesture
 
@@ -178,14 +187,38 @@ name and object, for a picker and a settings page:
 
 | Method | Returns |
 |--------|---------|
-| `PendingRequests()` | `a(sssbusssx)`: `app_id`, readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether a preference may be kept for that id, then the preference the relay holds for that app: kind (`0` and empty texts when none), output, window class, readable name, date (unix seconds) |
+| `PendingRequests()` | `a(sssbusssxs)`, one row per request in progress, the oldest first: `app_id`, readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether a preference may be kept for that id, then the preference the relay holds for that app: kind (`0` and empty texts when none), output, window class, readable name, date (unix seconds), and last the request's id |
+| `Answer(sb)` | `()`: `request` (an id from `PendingRequests`), `remember` (what the user chose in the picker). Accepted for a request still in progress and listed, once |
 | `RememberedApps()` | `a(sssusssx)`: `app_id`, name, icon, kind, output, window class, readable name, saved at (unix seconds) |
 | `Revoke(s)` | `b`: whether there was a preference; also forgets the same-gesture memory |
 | `RevokeAll()` | `u`: how many preferences went |
-| property `version` | `u` = 1 |
+| property `version` | `u` = 2 (1 had neither the request id nor `Answer`) |
 
 No reply carries restore data or a token: the relay does not keep any on disk
 and never hands out the one in memory.
+
+**The request id** is the relay's own opaque name for a request (`req-<n>` from
+a counter that starts at 1 and never repeats over the life of the process). It
+is not the bus path of the request's handle, which the relay never gives out.
+A client must treat it as opaque. It is not a secret: what keeps another
+program from answering is the [caller check](#who-may-call-it), not the id.
+
+**`Answer(request, remember)`** is what the user chose for "remember" in a
+picker of ours. Rules:
+
+- an unknown or finished request, an id that is not one of the relay's
+  (including the path of a handle): `org.freedesktop.DBus.Error.InvalidArgs`,
+  `no such request`;
+- a request already answered, or another call of a session that already has an
+  answer: `org.freedesktop.DBus.Error.Failed`, `this request was already
+  answered`. The first answer of an exchange stands and no other replaces it.
+  Both leave everything as it was;
+- an answer is kept for the `Start` that ends the exchange. It is dropped when
+  the `SelectSources` it was given in is cancelled or fails, when a new
+  `SelectSources` starts, and when the `Start` is cancelled, refused or gets no
+  answer (nothing is then written or erased). It is never written to disk;
+- an app id the relay never keeps a preference for (`remember_allowed` false)
+  may be answered; the answer keeps nothing for it.
 
 ### Who may call it
 
@@ -200,6 +233,10 @@ process id) and serves it only if the user id is the relay's own **and**
 | `/usr/bin/quickshell` | the shell (`hyprnux-shell.service`) |
 | `/usr/bin/hyprnux-settings` | the Settings app |
 | `/usr/lib/hyprnux/hyprnux-screencast-picker` | the launcher of our picker (nothing installs it yet; this is its place) |
+
+The launcher must be a compiled executable. A script would show as its
+interpreter in `/proc/<pid>/exe` (`/usr/bin/bash`, `/usr/bin/python3`), which
+is not on the list and which no one should add.
 
 Anyone else gets `AccessDenied`, whatever they ask. Debug builds (never release
 builds: the code is compiled out) read one more path from
@@ -221,6 +258,17 @@ make the picker show again (`Revoke`), and the ability to see which app is
 being asked right now. A preselection the picker displays is a hint the user
 still has to validate: nothing in the relay turns a preference into a capture.
 Nothing it returns is a token.
+
+`Answer` adds one thing, and it is the one that matters: a false `remember:
+true`, sent before the picker returns, makes the relay keep a preference the
+user did not ask for (a hint, see above) and, **for an app that asked the
+portal for persistence**, lets the restore data through to the frontend, which
+stores a permission the user did not give: that app can later present its token
+and have xdph restore the same source without a picker. It is still only the
+source the user picked in that picker, still only for an app that asked. A false
+`remember: false` only takes the persistence away. Both need a caller that
+passes the check above, which is why the check exists and why it is honest
+about what it is worth.
 
 ## What a hostile process of the session gains
 
@@ -249,25 +297,59 @@ write replaces it. **Revoking does not clear the portal frontend's own
 permission store** (the `restore_token` side, held by xdg-desktop-portal in its
 permission store), which is the frontend's: an app that was given a token for
 that store can still present it. The relay never hands out such a token for a
-choice the app did not ask to persist.
+choice the app did not ask to persist, nor for one the user answered not to
+remember.
 
 ## How the picker says "remember"
 
-The relay is not told "remember" by the picker. It learns it from the backend:
-xdph (v1.5.0) puts `restore_data` with `persist_mode` 2 in the `Start` answer
-only when the picker printed the remember flag `r`. So, in `finish_start`:
+There are two cases, and `finish_start` tells them apart by whether the
+exchange got an `Answer`.
+
+**xdph's own picker (no `Answer`).** The relay learns "remember" from the
+backend: xdph (v1.5.0) puts `restore_data` with `persist_mode` 2 in the `Start`
+answer only when the picker printed the remember flag `r`.
 
 - restore data with mode 2 in the answer: "remember" is on, the preference is
   written;
 - no restore data, or a lower mode: it is off, the preference is erased;
 - a cancel, a refusal or no answer: nothing changes.
 
-No extra D-Bus call is needed. A picker of ours that wants to preselect what
-was chosen last time calls `PendingRequests()` (xdph asks at `SelectSources`,
-so the request is listed from then on, and again during `Start`), reads the
-preference of the asking app and preselects it. A replayed request is never
-listed: it shows no picker. The stock xdph picker does not ask the relay and
-preselects nothing.
+The stock xdph picker does not ask the relay and preselects nothing.
+
+**A picker of ours (`Answer`).** It always prints the flag `r`. xdph returns
+restore data only then, and the same-gesture replay needs it (Chrome and
+Electron open two or three sessions for one share, and the user ticked nothing
+for the second and third). So restore data in the answer no longer means the
+user wants to be remembered, and the picker says it explicitly. The whole flow:
+
+1. xdph runs our picker for a `SelectSources`. The relay has already listed
+   the request.
+2. The picker calls `PendingRequests()`, finds the request, reads the
+   preference of the asking app and preselects it (kind 1, the output; kind 2,
+   the window class). It always lets the user choose. The rows are oldest
+   first. A replayed request is never listed (it shows no picker). When several
+   requests are in progress the relay cannot tell from the list which one xdph
+   asked the picker about (a `Start` in progress is listed too, though xdph
+   shows no picker for it), so the picker has to pick the row it serves.
+3. The user chooses and ticks, or not, "remember" (the picker's own box).
+4. **Before printing anything**, the picker calls
+   `Answer(request, remember)`. Once the picker prints its selection xdph
+   answers the `SelectSources`, the request is over and an `Answer` would be
+   refused.
+5. The picker prints `[SELECTION]r/…`: the flag `r` whatever the box said,
+   then the rest of the line as xdph's picker protocol defines it.
+6. The relay reaches `Start`: `remember = true` writes the preference (the
+   chosen source, kind and output or class) when the `Start` succeeds;
+   `remember = false` erases the preference and hands the app no persistence. The
+   restore data xdph returns is kept in memory for the same gesture, 5 seconds,
+   and is never read as "remember".
+
+If the user cancels, the picker calls nothing; whatever follows (a `Start`
+that is cancelled or fails) teaches nothing, and an `Answer` already given is
+dropped with it. If the exchange got no `Answer` (a picker that does not call
+it, or xdph's own), step 6 is the first case above. An app that brought
+restore data itself is forwarded untouched and an `Answer` for it is accepted
+and ignored: its consent is the portal's.
 
 ## Options not taken
 
@@ -290,6 +372,21 @@ preselects nothing.
   it](#who-may-call-it)), and what the interface does is small on purpose.
 - **A window title in the preference.** xdph's restore payload does not carry
   one; the class is what exists.
+- **Reading "remember" from the restore data when our picker answers.**
+  Rejected: our picker always asks xdph for restore data (the same-gesture
+  replay needs it), so its presence says nothing about the user's wish. A
+  preference written from it would remember every choice, and a token handed
+  to an app would turn "do not remember" into a stored permission.
+- **Letting a later `Answer` replace the first**, or an `Answer` keyed by the
+  app id or by the bus path of the request's handle. Rejected: the first answer
+  of an exchange stands, and the request's own id is a name the relay made up,
+  so that no program holding only an app id or a path can answer for a request.
+- **A random request id.** Not needed: the id is no secret, the caller check
+  is what decides who may answer, and a counter is enough to name a request
+  once over the life of the process.
+- **Handing restore data back after "do not remember" when the app asked for
+  persistence.** Rejected, see [Decisions](#decisions): the portal would store
+  it as a permission the user declined.
 
 ## Hook-up
 
@@ -314,8 +411,11 @@ What it takes to put the relay in the path, none of it done here:
    D-Bus activation when the relay first calls it.
 4. A picker of ours, if there is one, installed as
    `/usr/lib/hyprnux/hyprnux-screencast-picker` (the path the caller check
-   lists), would call `PendingRequests` to show who is asking and what was
-   chosen last time, and `RememberedApps`/`Revoke` from a settings page.
+   lists; a compiled executable, not a script), would call `PendingRequests`
+   to show who is asking and what was chosen last time, `Answer` before it
+   prints its selection (see [How the picker says
+   "remember"](#how-the-picker-says-remember)), and `RememberedApps`/`Revoke`
+   from a settings page.
 
 ## Not covered
 
@@ -333,3 +433,9 @@ What it takes to put the relay in the path, none of it done here:
   value is forgeable.
 - The caller check against a pid reused between the credentials call and the
   `/proc` read, or a program that `exec`s into a listed one after connecting.
+- A real picker of ours: the flow of [How the picker says
+  "remember"](#how-the-picker-says-remember) is tested with a fake picker (the
+  test program calls `PendingRequests` and `Answer` while a fake backend holds
+  `SelectSources`). Whether xdph hands back restore data for every selection
+  that carries the flag `r`, and which row a picker serves when several
+  requests are in progress, are not observed here.
