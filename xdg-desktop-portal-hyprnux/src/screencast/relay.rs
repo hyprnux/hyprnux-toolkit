@@ -880,6 +880,9 @@ impl ScreenCastRelay {
         result
     }
 
+    // The D-Bus method has five arguments of its own and the macro hands over
+    // the message header and the connection besides: no way to group them.
+    #[allow(clippy::too_many_arguments)]
     async fn start(
         &self,
         #[zbus(header)] header: Header<'_>,

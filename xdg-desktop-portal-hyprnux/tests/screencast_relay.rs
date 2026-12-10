@@ -424,10 +424,11 @@ impl Fixture {
     }
 
     fn start_with(name: &str, options: Options) -> Self {
-        assert!(
-            cfg!(debug_assertions),
-            "these tests need a debug build: the control-caller hook is compiled out of release builds"
-        );
+        if !cfg!(debug_assertions) {
+            panic!(
+                "these tests need a debug build: the control-caller hook is compiled out of release builds"
+            );
+        }
         let scratch = ScratchDir::new(name);
         let root = scratch.path().to_path_buf();
         let state_home = root.join("state");
