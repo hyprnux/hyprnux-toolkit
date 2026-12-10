@@ -294,8 +294,8 @@ pub const SOURCES: &[SourceRow] = &[
     // Face unlock through gazed: enrolling and deleting a face
     // go to gazed, a root service on the system bus, which asks polkit
     // itself (`manage-faces`, an administrator's password today).
-    // Settings adds no rule and no helper, like the Store for `packages`,
-    // so `system`; `user` once gazed lets a person manage their own face.
+    // Settings adds no rule and no helper, so `system`; `user` once gazed
+    // lets a person manage their own face.
     // Turning the service on and off is the exception: `turnOn` and
     // `turnOff` run as root through the administrator helper, and the
     // switch's own key `on` is judged like them, as avahi's are.
@@ -325,18 +325,6 @@ pub const SOURCES: &[SourceRow] = &[
         Class::User,
         Class::Root,
         &[("haveRecoveryKey", Class::ReadOnly)],
-    ),
-    // The Store's headless install: Settings runs the Store as
-    // the person, never a root program; the Store asks the password
-    // through its own pkexec. So the class of an install is `system` (the
-    // Store applies its own rule and polkit), and a page that binds it
-    // needs the system's rights. Cancelling it and opening the Store's
-    // Updates page act under the account only.
-    writer(
-        "packages",
-        Class::System,
-        Class::System,
-        &[("cancel", Class::User), ("open-store-updates", Class::User)],
     ),
     // Settings' own "Unverified pages" list: reserved to
     // Settings' pages; its switch writes the account bypass file.
