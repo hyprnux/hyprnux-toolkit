@@ -18,8 +18,9 @@
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::future::Future;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, Command, Stdio};
@@ -30,10 +31,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hyprnux_appearance::testing::ScratchDir;
+use serde_json::{json, Value as Json};
 use zbus::blocking::{Connection, MessageIterator};
-use zbus::interface;
+use zbus::message::{Header, Message};
+use zbus::names::ErrorName;
 use zbus::zvariant::{Array, ObjectPath, OwnedValue, StructureBuilder, Value};
-use zbus::{message, MatchRule};
+use zbus::{interface, message, DBusError, MatchRule};
 
 const RELAY: &str = "org.freedesktop.impl.portal.desktop.hyprnux.ScreenCast";
 const BACKEND: &str = "org.freedesktop.impl.portal.desktop.hyprland";
@@ -49,13 +52,38 @@ const TEST_CALLER_ENV: &str = "HYPRNUX_SCREENCAST_TEST_CALLER_EXE";
 const DEBUG_ENV: &str = "HYPRNUX_SCREENCAST_DEBUG";
 /// Longer than the window in which a second session is the same gesture.
 const PAST_THE_GESTURE: Duration = Duration::from_millis(5300);
+/// The user's permission store, where the portal frontend keeps ScreenCast
+/// restore tokens until the relay empties that table.
+const PERMISSION_STORE: &str = "org.freedesktop.impl.portal.PermissionStore";
+const PERMISSION_STORE_PATH: &str = "/org/freedesktop/impl/portal/PermissionStore";
+/// The relay's marker that the table has been emptied.
+const PURGE_MARKER: &str = "screencast-tokens-purged";
+/// The shell's socket, in the runtime folder.
+const SHELL_SOCKET: &str = "hyprnux-share-picker.sock";
+/// The debug-build hooks of the picker launcher: the program that may hold
+/// the shell's socket, the program that runs in place of xdph's own picker,
+/// and the durations (relay, acknowledgement, choice) in milliseconds.
+const SHELL_EXE_ENV: &str = "HYPRNUX_SCREENCAST_TEST_SHELL_EXE";
+const ORIGINAL_PICKER_ENV: &str = "HYPRNUX_SCREENCAST_TEST_ORIGINAL_PICKER";
+const TIMEOUTS_ENV: &str = "HYPRNUX_SCREENCAST_TEST_TIMEOUTS_MS";
+/// The lists xdph gives a picker: two screens and two windows.
+const OUTPUT_LIST: &str = "4:DP-2:0:0:2560:1440;8:HDMI-A-1:2560:0:1920:1080;";
+const WINDOW_LIST: &str =
+    "42[HC>]kitty[HT>]~/src[HE>]0[HA>]7[HC>]firefox[HT>]Mozilla Firefox[HE>]0[HA>]";
+/// What the stand-in for xdph's own picker (`/bin/sh -c <this> ...`) prints:
+/// its first two arguments and a variable of the environment, as a selection
+/// line, which shows what the launcher handed it.
+const PROBE: &str =
+    "printf '[SELECTION]/screen:%s|%s|%s\\n' \"$0\" \"$1\" \"$HYPRNUX_TEST_MARKER\"";
+const MARKER: &str = "marker-4711";
 
 type Reply = (u32, HashMap<String, OwnedValue>);
 /// A D-Bus error: its name and its message.
 type Failure = (String, String);
 /// A row of `PendingRequests`: app id, name, icon, remember allowed, then the
 /// preference (kind, output, window class, readable name, date), then the
-/// relay's own id for the request.
+/// relay's own id for the request, the source types the app asked for and the
+/// phase of the request (0 waiting for the choice, 1 a `Start` in progress).
 type PendingRow = (
     String,
     String,
@@ -67,6 +95,8 @@ type PendingRow = (
     String,
     i64,
     String,
+    u32,
+    u32,
 );
 /// A row of `RememberedApps`: app id, name, icon, kind, output, window class,
 /// readable name, date.
@@ -81,6 +111,8 @@ struct Options {
     listed: bool,
     /// The relay is in debugging mode (it may log an app id).
     debug: bool,
+    /// A fake permission store is on the bus before the relay starts.
+    store: Option<StoreSetup>,
 }
 
 impl Default for Options {
@@ -89,6 +121,7 @@ impl Default for Options {
             backend: true,
             listed: true,
             debug: false,
+            store: None,
         }
     }
 }
@@ -401,6 +434,92 @@ impl FakeRequest {
     }
 }
 
+// ---------------------------------------------------------------- the fake permission store
+
+/// How the fake permission store misbehaves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StoreFail {
+    Nothing,
+    /// `List` says the table does not exist.
+    NoTable,
+    /// `List` fails.
+    List,
+    /// `Delete` fails for this entry.
+    Delete(&'static str),
+}
+
+/// What is in the fake permission store's `screencast` table when the relay
+/// starts, and how it fails.
+#[derive(Clone, Copy)]
+struct StoreSetup {
+    tokens: &'static [&'static str],
+    fail: StoreFail,
+}
+
+struct StoreState {
+    tokens: Vec<String>,
+    /// `List <table>` and `Delete <table> <id>`, in order.
+    calls: Vec<String>,
+    fail: StoreFail,
+}
+
+/// An error of the permission store, with the name the real one gives it.
+#[derive(Debug)]
+struct StoreError {
+    name: &'static str,
+    description: &'static str,
+}
+
+impl DBusError for StoreError {
+    fn create_reply(&self, call: &Header<'_>) -> zbus::Result<Message> {
+        Message::error(call, self.name())?.build(&(self.description,))
+    }
+
+    fn name(&self) -> ErrorName<'_> {
+        ErrorName::try_from(self.name).expect("a valid error name")
+    }
+
+    fn description(&self) -> Option<&str> {
+        Some(self.description)
+    }
+}
+
+struct FakeStore {
+    state: Arc<Mutex<StoreState>>,
+}
+
+#[interface(name = "org.freedesktop.impl.portal.PermissionStore")]
+impl FakeStore {
+    fn list(&self, table: &str) -> Result<Vec<String>, StoreError> {
+        let mut state = self.state.lock().unwrap();
+        state.calls.push(format!("List {table}"));
+        match state.fail {
+            StoreFail::NoTable => Err(StoreError {
+                name: "org.freedesktop.portal.Error.NotFound",
+                description: "no such table",
+            }),
+            StoreFail::List => Err(StoreError {
+                name: "org.freedesktop.DBus.Error.Failed",
+                description: "cannot read the store",
+            }),
+            _ => Ok(state.tokens.clone()),
+        }
+    }
+
+    fn delete(&self, table: &str, id: &str) -> Result<(), StoreError> {
+        let mut state = self.state.lock().unwrap();
+        state.calls.push(format!("Delete {table} {id}"));
+        if matches!(state.fail, StoreFail::Delete(stubborn) if stubborn == id) {
+            return Err(StoreError {
+                name: "org.freedesktop.DBus.Error.Failed",
+                description: "cannot delete that entry",
+            });
+        }
+        state.tokens.retain(|token| token != id);
+        Ok(())
+    }
+}
+
 // ---------------------------------------------------------------- the fixture
 
 struct Reap(Child);
@@ -430,11 +549,17 @@ struct Fixture {
     /// bus delivers broadcasts from the backend and from strangers too, so a
     /// test says whose it wants.
     closed: Receiver<(String, String)>,
+    /// The runtime folder the picker launcher finds the shell's socket in.
+    run_dir: PathBuf,
+    /// What the fake permission store holds and was asked.
+    store_state: Arc<Mutex<StoreState>>,
     // Dropped in declaration order: the relay is reaped before the bus, and
     // both before the folder they work in is removed.
     relay: Option<Reap>,
     backend: Option<Connection>,
+    _store: Option<Connection>,
     _bus: Reap,
+    _run_scratch: Option<ScratchDir>,
     _scratch: ScratchDir,
 }
 
@@ -532,6 +657,42 @@ impl Fixture {
             }
             builder.build().unwrap()
         });
+        let store_state = Arc::new(Mutex::new(StoreState {
+            tokens: options.store.map_or_else(Vec::new, |s| {
+                s.tokens.iter().map(|t| t.to_string()).collect()
+            }),
+            calls: Vec::new(),
+            fail: options.store.map_or(StoreFail::Nothing, |s| s.fail),
+        }));
+        let store = options.store.map(|_| {
+            zbus::blocking::connection::Builder::address(address.as_str())
+                .unwrap()
+                .name(PERMISSION_STORE)
+                .unwrap()
+                .serve_at(
+                    PERMISSION_STORE_PATH,
+                    FakeStore {
+                        state: store_state.clone(),
+                    },
+                )
+                .unwrap()
+                .build()
+                .unwrap()
+        });
+        // A socket's path is short; the runtime folder of the launcher is in
+        // the scratch folder when that is short enough, near the root of the
+        // temp folder when not.
+        let (run_dir, run_scratch) = {
+            let inside = root.join("r");
+            if inside.join(SHELL_SOCKET).as_os_str().len() < 100 {
+                fs::create_dir_all(&inside).unwrap();
+                (inside, None)
+            } else {
+                let short = ScratchDir::under(&std::env::temp_dir(), "r");
+                (short.path().to_path_buf(), Some(short))
+            }
+        };
+        fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700)).unwrap();
 
         let frontend = zbus::blocking::connection::Builder::address(address.as_str())
             .unwrap()
@@ -576,9 +737,13 @@ impl Fixture {
             options,
             frontend,
             closed,
+            run_dir,
+            store_state,
             relay: None,
             backend,
+            _store: store,
             _bus: bus,
+            _run_scratch: run_scratch,
             _scratch: scratch,
         };
         fixture.spawn_relay();
@@ -608,7 +773,13 @@ impl Fixture {
                         .unwrap(),
                 );
             if self.options.listed {
-                command.env(TEST_CALLER_ENV, std::env::current_exe().unwrap());
+                // This test program and the picker launcher it runs.
+                let launcher =
+                    fs::canonicalize(env!("CARGO_BIN_EXE_hyprnux-screencast-picker")).unwrap();
+                command.env(
+                    TEST_CALLER_ENV,
+                    std::env::join_paths([std::env::current_exe().unwrap(), launcher]).unwrap(),
+                );
             }
             if self.options.debug {
                 command.env(DEBUG_ENV, "1");
@@ -1022,6 +1193,230 @@ fn assert_no_token(results: &HashMap<String, OwnedValue>, what: &str) {
 
 fn mode_of(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+// ---------------------------------------------------------------- the picker launcher
+
+/// The shell's end of a connection to the launcher.
+struct ShellConn {
+    reader: BufReader<UnixStream>,
+    stream: UnixStream,
+    /// The id of the request, once it has been read.
+    id: String,
+}
+
+impl ShellConn {
+    /// The next line the launcher sends; `Json::Null` when it hung up or
+    /// sent nothing in time.
+    fn line(&mut self) -> Json {
+        self.stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        let mut text = String::new();
+        match self.reader.read_line(&mut text) {
+            Ok(n) if n > 0 => serde_json::from_str(&text).unwrap_or(Json::Null),
+            _ => Json::Null,
+        }
+    }
+
+    /// The launcher's request, whose id the answers then carry.
+    fn request(&mut self) -> Json {
+        let request = self.line();
+        self.id = request["id"].as_str().unwrap_or_default().to_string();
+        request
+    }
+
+    fn say(&mut self, mut message: Json) {
+        message["v"] = json!(1);
+        message["id"] = json!(self.id);
+        let _ = writeln!(self.stream, "{message}");
+    }
+
+    fn shown(&mut self) {
+        self.say(json!({"shown": true}));
+    }
+
+    fn busy(&mut self) {
+        self.say(json!({"busy": true}));
+    }
+
+    fn cancelled(&mut self) {
+        self.say(json!({"cancelled": true}));
+    }
+
+    fn chose(&mut self, target: &str, remember: bool) {
+        self.say(json!({"chosen": {"target": target, "remember": remember}}));
+    }
+}
+
+/// How the launcher is run: what xdph gives it, and the debug-build hooks.
+#[derive(Clone)]
+struct Run {
+    /// The program's arguments.
+    args: Vec<String>,
+    /// The program that stands for xdph's own picker.
+    original: PathBuf,
+    /// This test program may hold the shell's socket.
+    shell_hook: bool,
+    /// Debugging mode.
+    debug: bool,
+    /// Relay, acknowledgement and choice durations, in milliseconds.
+    timeouts: &'static str,
+}
+
+impl Run {
+    /// The stand-in for xdph's own picker is `/bin/sh`, so the arguments are a
+    /// script for it ([`PROBE`]) that prints its first two arguments and a
+    /// variable of the environment, with `--allow-token` first as xdph gives
+    /// it.
+    fn new() -> Self {
+        Self {
+            args: vec![
+                "-c".to_string(),
+                PROBE.to_string(),
+                "--allow-token".to_string(),
+                "second arg".to_string(),
+            ],
+            original: PathBuf::from("/bin/sh"),
+            shell_hook: true,
+            debug: false,
+            timeouts: "5000,5000,15000",
+        }
+    }
+
+    fn args(mut self, args: &[&str]) -> Self {
+        self.args = args.iter().map(|a| a.to_string()).collect();
+        self
+    }
+}
+
+/// What the launcher did.
+struct Ran {
+    stdout: String,
+    stderr: String,
+    code: Option<i32>,
+}
+
+/// What the stand-in for xdph's own picker prints when [`Run::new`] ran it.
+fn original_line() -> String {
+    format!("[SELECTION]/screen:--allow-token|second arg|{MARKER}\n")
+}
+
+impl Fixture {
+    /// A desktop file for `app`, which gives the relay its name and icon.
+    fn describe_app(&self, app: &str, name: &str, icon: &str) {
+        let apps = self.data_home.join("applications");
+        fs::create_dir_all(&apps).unwrap();
+        fs::write(
+            apps.join(format!("{app}.desktop")),
+            format!("[Desktop Entry]\nName={name}\nIcon={icon}\n"),
+        )
+        .unwrap();
+    }
+
+    fn name_has_owner(&self, name: &str) -> bool {
+        self.frontend
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &(name,),
+            )
+            .unwrap()
+            .body()
+            .deserialize()
+            .unwrap()
+    }
+
+    /// What the fake permission store was asked.
+    fn store_calls(&self) -> Vec<String> {
+        self.store_state.lock().unwrap().calls.clone()
+    }
+
+    /// What is left in the fake permission store's table.
+    fn store_tokens(&self) -> Vec<String> {
+        self.store_state.lock().unwrap().tokens.clone()
+    }
+
+    fn purge_marker(&self) -> PathBuf {
+        self.state_home.join("hyprnux").join(PURGE_MARKER)
+    }
+
+    fn shell_socket(&self) -> PathBuf {
+        self.run_dir.join(SHELL_SOCKET)
+    }
+
+    /// A fake shell on the shell's socket, running `script` on the first
+    /// connection. `None` when nobody connected in time.
+    fn serve_shell<T: Send + 'static>(
+        &self,
+        script: impl FnOnce(&mut ShellConn) -> T + Send + 'static,
+    ) -> thread::JoinHandle<Option<T>> {
+        let path = self.shell_socket();
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).expect("the fake shell's socket");
+        listener.set_nonblocking(true).unwrap();
+        thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => return None,
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            let mut conn = ShellConn {
+                reader: BufReader::new(stream.try_clone().unwrap()),
+                stream,
+                id: String::new(),
+            };
+            Some(script(&mut conn))
+        })
+    }
+
+    /// A socket in the shell's place that nobody listens on.
+    fn stale_shell_socket(&self) {
+        let path = self.shell_socket();
+        let _ = fs::remove_file(&path);
+        drop(UnixListener::bind(&path).unwrap());
+    }
+
+    /// Runs the launcher as xdph does: the lists in the environment, the
+    /// session bus of this fixture, and a runtime folder of its own.
+    fn run_picker(&self, run: &Run) -> Ran {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hyprnux-screencast-picker"));
+        command
+            .args(&run.args)
+            .env("DBUS_SESSION_BUS_ADDRESS", &self.address)
+            .env("XDG_RUNTIME_DIR", &self.run_dir)
+            .env("XDPH_OUTPUT_SHARING_LIST", OUTPUT_LIST)
+            .env("XDPH_WINDOW_SHARING_LIST", WINDOW_LIST)
+            .env("HYPRNUX_TEST_MARKER", MARKER)
+            .env(ORIGINAL_PICKER_ENV, &run.original)
+            .env(TIMEOUTS_ENV, run.timeouts)
+            .env_remove(SHELL_EXE_ENV)
+            .env_remove(DEBUG_ENV)
+            .stdin(Stdio::null());
+        if run.shell_hook {
+            command.env(SHELL_EXE_ENV, std::env::current_exe().unwrap());
+        }
+        if run.debug {
+            command.env(DEBUG_ENV, "1");
+        }
+        let output = command.output().expect("the launcher must start");
+        Ran {
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            code: output.status.code(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the tests
@@ -1474,8 +1869,10 @@ fn sr13_the_control_interface_says_who_is_being_asked() {
     *f.held.lock().unwrap() = true;
     f.grant(4242, Remember::Permanent);
     let waiter = f.share_in_background(5, APP);
+    // The `SelectSources` row is there for an instant first: wait for the
+    // `Start`'s.
     let pending = f.wait_for("a pending request", || {
-        Some(f.pending()).filter(|p| !p.is_empty())
+        Some(f.pending()).filter(|p| !p.is_empty() && p.iter().all(|r| r.11 == 1))
     });
     // Nothing is remembered for this app yet: no preference to preselect.
     // The request has a name of the relay's own, which is not the bus path of
@@ -1497,6 +1894,9 @@ fn sr13_the_control_interface_says_who_is_being_asked() {
             String::new(),
             0,
             id,
+            // The default question (a monitor), in the phase of a `Start`.
+            1,
+            1,
         )]
     );
     // While it waits, the frontend cancels the request: the backend hears it.
@@ -1532,7 +1932,7 @@ fn sr14_a_pending_request_without_an_app_id_may_not_be_remembered() {
     *f.held.lock().unwrap() = true;
     let waiter = f.share_in_background(6, "");
     let pending = f.wait_for("a pending request", || {
-        Some(f.pending()).filter(|p| !p.is_empty())
+        Some(f.pending()).filter(|p| !p.is_empty() && p.iter().all(|r| r.11 == 1))
     });
     assert_eq!(pending.len(), 1);
     let id = pending[0].9.clone();
@@ -1553,6 +1953,8 @@ fn sr14_a_pending_request_without_an_app_id_may_not_be_remembered() {
             String::new(),
             0,
             id,
+            1,
+            1,
         )]
     );
     *f.held.lock().unwrap() = false;
@@ -2210,4 +2612,604 @@ fn sr32_a_frontend_that_goes_away_takes_its_sessions_requests_and_gestures_with_
     assert!(description.contains("no such session"), "{description}");
     let select = f.select_only(4, APP, &[]);
     assert_eq!(select.restore, None, "the gesture outlived its frontend");
+}
+
+// ---- the picker launcher, run as xdph runs it (a synchronous program that
+// ---- prints one line), against a fake shell on the shell's socket
+
+#[test]
+fn pk1_a_screen_is_chosen_the_relay_is_told_before_the_line_goes_out() {
+    let f = Fixture::start("pk1");
+    f.describe_app(APP, "Recorder", "recorder-icon");
+    f.grant(4242, Remember::Permanent);
+    // xdph holds SelectSources while its picker is up: that is when the
+    // launcher runs.
+    let (selecting, id) = f.select_held(1, APP, &[("types", Value::from(3u32))]);
+    let row = f.pending().into_iter().find(|r| r.9 == id).unwrap();
+    assert_eq!((row.10, row.11), (3, 0), "monitor and window, waiting");
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose("screen:DP-2", true);
+        request
+    });
+    let ran = f.run_picker(&Run::new());
+    assert_eq!(ran.stdout, "[SELECTION]r/screen:DP-2\n", "{}", ran.stderr);
+    assert_eq!(ran.code, Some(0));
+    // What the shell was asked: the app as the relay names it, the question,
+    // and the lists exactly as xdph wrote them.
+    let request = shell
+        .join()
+        .unwrap()
+        .expect("the launcher reached the shell");
+    assert_eq!(request["v"], json!(1));
+    assert!(request["id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(request["tokenDefault"], json!(true));
+    assert_eq!(request["relay"], json!(true));
+    assert_eq!(request["types"], json!(3));
+    assert_eq!(
+        request["app"],
+        json!({"name": "Recorder", "icon": "recorder-icon"})
+    );
+    assert_eq!(request["remembered"], Json::Null);
+    assert_eq!(request["outputs"], json!(OUTPUT_LIST));
+    assert_eq!(request["windows"], json!(WINDOW_LIST));
+    // The relay was told BEFORE the line went out: its one answer is taken.
+    let (name, message) = f.answer(&id, false).unwrap_err();
+    assert_eq!(name, "org.freedesktop.DBus.Error.Failed");
+    assert_eq!(message, "this request was already answered");
+    // And it was the user's "yes": the preference is kept when the Start
+    // succeeds.
+    f.release_select(selecting);
+    f.start_call(1, APP).unwrap();
+    let rows = f.remembered();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        (rows[0].0.as_str(), rows[0].3, rows[0].4.as_str()),
+        (APP, 1, "DP-2")
+    );
+}
+
+#[test]
+fn pk2_a_window_is_chosen_and_a_no_keeps_nothing() {
+    let f = Fixture::start("pk2");
+    f.grant(4242, Remember::Permanent);
+    let (selecting, id) = f.select_held(1, APP, &[("types", Value::from(2u32))]);
+    let shell = f.serve_shell(|conn| {
+        conn.request();
+        conn.shown();
+        conn.chose("window:42", false);
+    });
+    let ran = f.run_picker(&Run::new());
+    // The flag is for restore data, which serves the same gesture; "remember"
+    // is what the answer decided, and it was no.
+    assert_eq!(ran.stdout, "[SELECTION]r/window:42\n", "{}", ran.stderr);
+    assert_eq!(ran.code, Some(0));
+    shell.join().unwrap().unwrap();
+    assert_eq!(
+        f.answer(&id, true).unwrap_err().0,
+        "org.freedesktop.DBus.Error.Failed"
+    );
+    f.release_select(selecting);
+    f.start_call(1, APP).unwrap();
+    assert!(f.remembered().is_empty(), "the answer, no, stood");
+    assert!(!f.state_file().exists());
+}
+
+#[test]
+fn pk3_a_cancelled_picker_prints_nothing_and_tells_the_relay_nothing() {
+    let f = Fixture::start("pk3");
+    let (selecting, id) = f.select_held(1, APP, &[]);
+    let shell = f.serve_shell(|conn| {
+        conn.request();
+        conn.shown();
+        conn.cancelled();
+    });
+    let ran = f.run_picker(&Run::new());
+    assert_eq!(
+        (ran.stdout.as_str(), ran.code),
+        ("", Some(0)),
+        "{}",
+        ran.stderr
+    );
+    shell.join().unwrap().unwrap();
+    // Nobody answered: the request is still open for an answer.
+    f.answer(&id, false).unwrap();
+    f.release_select(selecting);
+}
+
+#[test]
+fn pk4_every_way_the_shell_can_fail_runs_the_original_picker_as_it_was_called() {
+    let f = Fixture::start("pk4");
+    // The stand-in prints its first arguments and a variable: what was
+    // handed to the launcher, the arguments and the environment, was handed
+    // on as it was.
+    let check = |ran: Ran, what: &str| {
+        assert_eq!(ran.stdout, original_line(), "{what}: {}", ran.stderr);
+        assert_eq!(ran.code, Some(0), "{what}");
+    };
+    // No socket at all.
+    check(f.run_picker(&Run::new()), "no socket");
+    // A socket nobody listens on.
+    f.stale_shell_socket();
+    check(f.run_picker(&Run::new()), "refused");
+    // Not the shell on the other end (this program is not quickshell): the
+    // launcher says nothing to it.
+    let shell = f.serve_shell(|conn| conn.request());
+    let ran = f.run_picker(&Run {
+        shell_hook: false,
+        ..Run::new()
+    });
+    assert!(ran.stderr.contains("not the shell"), "{}", ran.stderr);
+    check(ran, "not the shell");
+    assert_eq!(shell.join().unwrap(), Some(Json::Null));
+    // No acknowledgement in time: the shell is told to close, then the
+    // original runs.
+    let shell = f.serve_shell(|conn| (conn.request(), conn.line()));
+    check(
+        f.run_picker(&Run {
+            timeouts: "5000,300,5000",
+            ..Run::new()
+        }),
+        "no acknowledgement",
+    );
+    let (request, close) = shell.join().unwrap().unwrap();
+    assert_eq!(close, json!({"v": 1, "id": request["id"], "close": true}));
+    // Busy.
+    let shell = f.serve_shell(|conn| {
+        conn.request();
+        conn.busy();
+    });
+    check(f.run_picker(&Run::new()), "busy");
+    shell.join().unwrap().unwrap();
+    // The shell hangs up before it answers, and after it said it shows the
+    // request.
+    let shell = f.serve_shell(|conn| {
+        conn.request();
+    });
+    check(
+        f.run_picker(&Run::new()),
+        "closed before the acknowledgement",
+    );
+    shell.join().unwrap().unwrap();
+    let shell = f.serve_shell(|conn| {
+        conn.request();
+        conn.shown();
+    });
+    check(f.run_picker(&Run::new()), "closed before the choice");
+    shell.join().unwrap().unwrap();
+}
+
+#[test]
+fn pk5_without_the_relay_the_choice_still_goes_through_without_app_or_remember() {
+    // A relay that refuses the launcher (its program is not on the list), and
+    // one that is not there at all.
+    let refused = Fixture::start_with(
+        "pk5a",
+        Options {
+            listed: false,
+            ..Options::default()
+        },
+    );
+    let mut absent = Fixture::start("pk5b");
+    absent.relay = None;
+    absent.wait_for("the relay to leave the bus", || {
+        (!absent.name_has_owner(RELAY)).then_some(())
+    });
+    for (f, what) in [(&refused, "refused"), (&absent, "absent")] {
+        let shell = f.serve_shell(|conn| {
+            let request = conn.request();
+            conn.shown();
+            conn.chose("screen:DP-2", true);
+            request
+        });
+        // No `--allow-token` this time.
+        let ran = f.run_picker(&Run::new().args(&[]));
+        assert_eq!(
+            ran.stdout, "[SELECTION]/screen:DP-2\n",
+            "{what}: {}",
+            ran.stderr
+        );
+        assert_eq!(ran.code, Some(0), "{what}");
+        assert!(
+            ran.stderr.contains("going on without"),
+            "{what}: {}",
+            ran.stderr
+        );
+        let request = shell.join().unwrap().unwrap();
+        assert_eq!(request["relay"], json!(false), "{what}");
+        assert_eq!(request["app"], Json::Null, "{what}");
+        assert_eq!(request["remembered"], Json::Null, "{what}");
+        assert_eq!(request["types"], json!(0), "{what}");
+        assert_eq!(request["tokenDefault"], json!(false), "{what}");
+    }
+}
+
+#[test]
+fn pk6_a_relay_that_refuses_the_answer_gets_no_flag() {
+    let f = Fixture::start("pk6");
+    f.grant(4242, Remember::Permanent);
+    let (selecting, id) = f.select_held(1, APP, &[]);
+    // Someone answered first: the one answer of the exchange is taken.
+    f.answer(&id, false).unwrap();
+    let shell = f.serve_shell(|conn| {
+        conn.request();
+        conn.shown();
+        conn.chose("screen:HDMI-A-1", true);
+    });
+    let ran = f.run_picker(&Run::new());
+    assert_eq!(
+        ran.stdout, "[SELECTION]/screen:HDMI-A-1\n",
+        "{}",
+        ran.stderr
+    );
+    assert_eq!(ran.code, Some(0));
+    assert!(
+        ran.stderr.contains("did not take the answer"),
+        "{}",
+        ran.stderr
+    );
+    shell.join().unwrap().unwrap();
+    f.release_select(selecting);
+    f.start_call(1, APP).unwrap();
+    assert!(f.remembered().is_empty(), "the first answer, no, stood");
+}
+
+#[test]
+fn pk7_a_target_off_the_lists_or_of_a_kind_not_asked_for_prints_nothing() {
+    let f = Fixture::start("pk7");
+    // The app asked for a monitor only.
+    let (selecting, id) = f.select_held(1, APP, &[("types", Value::from(1u32))]);
+    for target in [
+        "screen:HDMI-9",
+        "screen:dp-2",
+        "window:43",
+        "window:0x2a",
+        "window:-42",
+        "window:42abc",
+        "workspace:1",
+        "DP-2",
+        "",
+        // A line feed would let the shell write a second line for xdph.
+        "screen:DP-2\n[SELECTION]r/screen:DP-2",
+        "screen:DP-2\r",
+        // On the list, but not a kind the app asked for.
+        "window:42",
+    ] {
+        let wanted = target.to_string();
+        let shell = f.serve_shell(move |conn| {
+            conn.request();
+            conn.shown();
+            conn.chose(&wanted, true);
+        });
+        let ran = f.run_picker(&Run::new());
+        assert_eq!(
+            (ran.stdout.as_str(), ran.code),
+            ("", Some(1)),
+            "{target:?}: {}",
+            ran.stderr
+        );
+        shell.join().unwrap().unwrap();
+    }
+    // The relay was never told anything: its answer is still open.
+    f.answer(&id, true).unwrap();
+    f.release_select(selecting);
+}
+
+#[test]
+fn pk8_without_a_choice_in_time_the_shell_is_told_to_close_and_nothing_is_printed() {
+    let f = Fixture::start("pk8");
+    let (selecting, id) = f.select_held(1, APP, &[]);
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        (request, conn.line())
+    });
+    let ran = f.run_picker(&Run {
+        timeouts: "5000,5000,600",
+        ..Run::new()
+    });
+    // Not the original picker either: a second picker would be a second
+    // window for the person to deal with.
+    assert_eq!(
+        (ran.stdout.as_str(), ran.code),
+        ("", Some(1)),
+        "{}",
+        ran.stderr
+    );
+    let (request, close) = shell.join().unwrap().unwrap();
+    assert_eq!(close, json!({"v": 1, "id": request["id"], "close": true}));
+    f.answer(&id, true).unwrap();
+    f.release_select(selecting);
+}
+
+#[test]
+fn pk9_with_no_original_picker_nothing_is_printed_and_it_fails() {
+    let f = Fixture::start("pk9");
+    let ran = f.run_picker(&Run {
+        original: PathBuf::from("/nonexistent/hyprland-share-picker"),
+        ..Run::new()
+    });
+    assert_eq!(
+        (ran.stdout.as_str(), ran.code),
+        ("", Some(1)),
+        "{}",
+        ran.stderr
+    );
+    assert!(ran.stderr.contains("nothing is shared"), "{}", ran.stderr);
+}
+
+#[test]
+fn pk10_the_launcher_names_no_app_or_window_unless_debugging() {
+    let f = Fixture::start("pk10");
+    f.describe_app(APP, "Recorder", "recorder-icon");
+    f.grant(4242, Remember::No);
+    for (n, debug) in [(1, false), (2, true)] {
+        let (selecting, _) = f.select_held(n, APP, &[]);
+        let shell = f.serve_shell(|conn| {
+            conn.request();
+            conn.shown();
+            conn.chose("window:42", true);
+        });
+        let ran = f.run_picker(&Run {
+            debug,
+            ..Run::new()
+        });
+        assert_eq!(ran.stdout, "[SELECTION]r/window:42\n", "{}", ran.stderr);
+        shell.join().unwrap().unwrap();
+        for secret in [APP, "Recorder", "window:42", "DP-2", "kitty"] {
+            let named = debug && matches!(secret, "Recorder" | "window:42");
+            assert_eq!(
+                ran.stderr.contains(secret),
+                named,
+                "debug {debug}, {secret}: {}",
+                ran.stderr
+            );
+        }
+        f.release_select(selecting);
+        f.start_call(n, APP).unwrap();
+    }
+}
+
+#[test]
+fn pk11_the_shell_is_told_what_the_user_chose_last_time() {
+    let mut f = Fixture::start("pk11");
+    f.grant(1, Remember::Permanent);
+    f.share_with_picker(1, APP, &[], Some(true)).unwrap();
+    // A new relay forgets the same gesture and reads the preference back.
+    f.restart_relay();
+    let (selecting, _) = f.select_held(2, APP, &[]);
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose("screen:HDMI-A-1", false);
+        request
+    });
+    let ran = f.run_picker(&Run::new());
+    assert_eq!(
+        ran.stdout, "[SELECTION]r/screen:HDMI-A-1\n",
+        "{}",
+        ran.stderr
+    );
+    let request = shell.join().unwrap().unwrap();
+    assert_eq!(
+        request["remembered"],
+        json!({"kind": "screen", "id": "DP-2", "windowClass": ""})
+    );
+    // The user chose differently and said no: the preference goes.
+    f.release_select(selecting);
+    f.start_call(2, APP).unwrap();
+    assert!(f.remembered().is_empty());
+}
+
+#[test]
+fn pk12_a_start_in_progress_is_not_a_request_a_picker_is_for() {
+    let f = Fixture::start("pk12");
+    *f.held.lock().unwrap() = true;
+    let waiter = f.share_in_background(5, APP);
+    let row = f.wait_for("the Start", || f.pending().into_iter().find(|r| r.11 == 1));
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose("screen:DP-2", true);
+        request
+    });
+    let ran = f.run_picker(&Run::new());
+    assert_eq!(ran.stdout, "[SELECTION]/screen:DP-2\n", "{}", ran.stderr);
+    let request = shell.join().unwrap().unwrap();
+    assert_eq!(request["app"], Json::Null);
+    assert_eq!(request["relay"], json!(false));
+    // Nothing was answered for the Start: its answer is still open.
+    f.answer(&row.9, false).unwrap();
+    *f.held.lock().unwrap() = false;
+    waiter.join().unwrap().unwrap();
+}
+
+#[test]
+fn pk13_with_two_requests_waiting_the_oldest_is_the_launchers() {
+    const OTHER_APP: &str = "org.example.Other";
+    let f = Fixture::start("pk13");
+    let (first, first_id) = f.select_held(1, APP, &[]);
+    let (second, second_id) = f.select_held(2, OTHER_APP, &[]);
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose("screen:DP-2", true);
+        request
+    });
+    let ran = f.run_picker(&Run::new());
+    assert_eq!(ran.stdout, "[SELECTION]r/screen:DP-2\n", "{}", ran.stderr);
+    // No desktop file: the relay names the app by its id.
+    let request = shell.join().unwrap().unwrap();
+    assert_eq!(request["app"]["name"], json!(APP));
+    assert_eq!(
+        f.answer(&first_id, true).unwrap_err().0,
+        "org.freedesktop.DBus.Error.Failed"
+    );
+    f.answer(&second_id, true).unwrap();
+    f.release_select(first);
+    f.release_select(second);
+}
+
+// ---- the relay empties the restore tokens the portal stored, once
+
+fn store_with(tokens: &'static [&'static str], fail: StoreFail) -> Options {
+    Options {
+        store: Some(StoreSetup { tokens, fail }),
+        ..Options::default()
+    }
+}
+
+#[test]
+fn pg1_the_tokens_the_portal_stored_are_deleted_once_and_a_marker_says_so() {
+    let mut f = Fixture::start_with(
+        "pg1",
+        store_with(&["tok-secret-a", "tok-secret-b"], StoreFail::Nothing),
+    );
+    f.wait_for("the marker", || f.purge_marker().exists().then_some(()));
+    assert!(f.store_tokens().is_empty());
+    assert_eq!(
+        f.store_calls(),
+        vec![
+            "List screencast",
+            "Delete screencast tok-secret-a",
+            "Delete screencast tok-secret-b"
+        ]
+    );
+    assert_eq!(mode_of(&f.purge_marker()), 0o600);
+    // The log says how many went and names none.
+    f.wait_for("the log line", || {
+        f.relay_log()
+            .contains("forgot 2 restore token")
+            .then_some(())
+    });
+    assert!(!f.relay_log().contains("tok-secret"), "{}", f.relay_log());
+    // A token the portal stores afterwards is not the relay's business, and
+    // a new start does not purge again.
+    f.store_state
+        .lock()
+        .unwrap()
+        .tokens
+        .push("tok-later".to_string());
+    f.restart_relay();
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(f.store_tokens(), vec!["tok-later"]);
+    assert_eq!(f.store_calls().len(), 3, "{:?}", f.store_calls());
+}
+
+#[test]
+fn pg2_an_entry_that_will_not_go_does_not_keep_the_others_and_the_next_start_tries_again() {
+    let mut f = Fixture::start_with(
+        "pg2",
+        store_with(
+            &["tok-a", "stubborn", "tok-b"],
+            StoreFail::Delete("stubborn"),
+        ),
+    );
+    f.wait_for("the failure to be logged", || {
+        f.relay_log()
+            .contains("could not empty the stored restore tokens")
+            .then_some(())
+    });
+    assert_eq!(f.store_tokens(), vec!["stubborn"]);
+    assert!(!f.purge_marker().exists());
+    // The relay serves all the while.
+    f.share(1, APP, &[]).unwrap();
+    // The next start tries again, and this time the entry goes.
+    f.store_state.lock().unwrap().fail = StoreFail::Nothing;
+    f.restart_relay();
+    f.wait_for("the marker", || f.purge_marker().exists().then_some(()));
+    assert!(f.store_tokens().is_empty());
+}
+
+#[test]
+fn pg3_a_store_that_fails_or_is_not_there_never_keeps_the_relay_from_serving() {
+    for (name, store) in [
+        (
+            "pg3a",
+            Some(StoreSetup {
+                tokens: &["tok-a"],
+                fail: StoreFail::List,
+            }),
+        ),
+        ("pg3b", None),
+    ] {
+        let f = Fixture::start_with(
+            name,
+            Options {
+                store,
+                ..Options::default()
+            },
+        );
+        f.wait_for("the failure to be logged", || {
+            f.relay_log()
+                .contains("will retry at the next start")
+                .then_some(())
+        });
+        assert!(!f.purge_marker().exists(), "{name}");
+        f.share(1, APP, &[]).unwrap();
+        if store.is_some() {
+            assert_eq!(f.store_tokens(), vec!["tok-a"], "{name}");
+            assert_eq!(f.store_calls(), vec!["List screencast"], "{name}");
+        }
+    }
+}
+
+#[test]
+fn pg4_a_table_that_does_not_exist_means_nothing_was_stored() {
+    let f = Fixture::start_with("pg4", store_with(&[], StoreFail::NoTable));
+    f.wait_for("the marker", || f.purge_marker().exists().then_some(()));
+    f.wait_for("the log line", || {
+        f.relay_log()
+            .contains("no restore token was stored by the portal")
+            .then_some(())
+    });
+    assert_eq!(f.store_calls(), vec!["List screencast"]);
+}
+
+// ---- the relay's journal of what the backend did not take (debug mode)
+
+/// A session is open, the backend leaves the bus, then the frontend lets go
+/// of its name: the relay's `Close` for the session has nowhere to go.
+fn lose_the_backend_then_the_frontend(f: &Fixture) {
+    f.share(1, APP, &[]).unwrap();
+    f.backend
+        .as_ref()
+        .expect("a backend")
+        .release_name(BACKEND)
+        .unwrap();
+    f.wait_for("the backend to leave the bus", || {
+        (!f.name_has_owner(BACKEND)).then_some(())
+    });
+    f.frontend.release_name(FRONTEND).unwrap();
+}
+
+#[test]
+fn sr33_in_debug_mode_the_relay_says_when_the_backend_did_not_take_a_close() {
+    let f = Fixture::start_with(
+        "sr33",
+        Options {
+            debug: true,
+            ..Options::default()
+        },
+    );
+    lose_the_backend_then_the_frontend(&f);
+    f.wait_for("the failure to be journaled", || {
+        f.relay_log()
+            .contains("the backend did not take the Close of a session")
+            .then_some(())
+    });
+}
+
+#[test]
+fn sr34_without_debug_mode_that_failure_is_not_journaled() {
+    let f = Fixture::start("sr34");
+    lose_the_backend_then_the_frontend(&f);
+    // Long enough for the relay to have tried.
+    thread::sleep(Duration::from_millis(700));
+    assert!(
+        !f.relay_log().contains("did not take the Close"),
+        "{}",
+        f.relay_log()
+    );
 }

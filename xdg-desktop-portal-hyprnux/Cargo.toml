@@ -17,6 +17,16 @@ path = "src/main.rs"
 name = "xdg-desktop-portal-hyprnux-screencast"
 path = "src/screencast/main.rs"
 
+# The launcher xdph runs in place of its own share picker (a link named
+# `hyprland-share-picker` finds it through PATH): it hands the shell the lists
+# xdph gives a picker, tells the relay what the user chose, and prints the
+# selection line xdph reads. It falls back to the original picker whenever
+# the shell cannot be reached. Standard library, libc, serde_json and zbus
+# only. See docs/screencast-relay.md.
+[[bin]]
+name = "hyprnux-screencast-picker"
+path = "src/picker/main.rs"
+
 [dependencies]
 # The one source of truth for what the desktop looks like: the same
 # appearance.json cascade, day/night evaluation and accent resolution every
