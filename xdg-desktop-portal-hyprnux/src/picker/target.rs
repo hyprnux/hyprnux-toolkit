@@ -57,14 +57,14 @@ pub fn validate(raw: &str, lists: &Lists, types: u32) -> Option<Target> {
             return None;
         }
         Target::Screen(name.to_string())
-    } else if let Some(digits) = raw.strip_prefix("window:") {
+    } else {
+        // Anything that is neither form is not a choice.
+        let digits = raw.strip_prefix("window:")?;
         let handle = handle_number(digits)?;
         if !lists.windows.contains(&handle) {
             return None;
         }
         Target::Window(handle)
-    } else {
-        return None;
     };
     (types == 0 || types & target.source_type() != 0).then_some(target)
 }

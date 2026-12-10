@@ -2945,7 +2945,8 @@ fn pk10_the_launcher_names_no_app_or_window_unless_debugging() {
     f.describe_app(APP, "Recorder", "recorder-icon");
     f.grant(4242, Remember::No);
     for (n, debug) in [(1, false), (2, true)] {
-        let (selecting, _) = f.select_held(n, APP, &[]);
+        // A window is among what the app asked for.
+        let (selecting, _) = f.select_held(n, APP, &[("types", Value::from(3u32))]);
         let shell = f.serve_shell(|conn| {
             conn.request();
             conn.shown();
