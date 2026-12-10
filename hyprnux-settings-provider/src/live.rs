@@ -12,8 +12,11 @@
 //!   and the folders to `watch`, checked against the bounds of the spec
 //!   before they are written, so a provider never sends an answer Settings
 //!   would refuse whole;
-//! - `invoke` answers [`Done`] (`ok`, a notice, a copy to the clipboard), or
-//!   a [`LiveError`] with one of the standard [`LiveCode`]s.
+//! - `invoke` answers [`Done`] (`ok`, a notice, a copy to the clipboard, a
+//!   request to read the pages again), or a [`LiveError`] with one of the
+//!   standard [`LiveCode`]s;
+//! - the closed effect `{"reload": "pages"}` is asked with
+//!   [`Done::reload_pages`] and [`Snapshot::reload_pages`].
 //!
 //! Like the rest of the crate it starts no process, reads no file and no
 //! clock: the provider's own code does, inside the sandbox Settings gives it.
@@ -377,6 +380,13 @@ pub struct Snapshot {
     /// The folders Settings follows: absolute or `~/…`, each inside a
     /// folder of the provider's `access`.
     pub watch: Vec<String>,
+    /// Asks Settings to read the pages and their texts again, with the
+    /// `{"reload": "pages"}` effect in the answer's `effects`. Settings
+    /// honors it only in a snapshot it asked after an event of a followed
+    /// folder (a work that outlives its `invoke` ends there); in any other
+    /// snapshot it ignores and logs it. It is the only effect a snapshot
+    /// carries.
+    pub reload_pages: bool,
 }
 
 impl Snapshot {
@@ -430,6 +440,9 @@ impl Snapshot {
         result.insert("values".into(), Value::Object(values));
         result.insert("lists".into(), Value::Object(lists));
         result.insert("watch".into(), json!(self.watch));
+        if self.reload_pages {
+            result.insert("effects".into(), json!([reload_pages_effect()]));
+        }
         Ok(result)
     }
 }
@@ -451,7 +464,11 @@ pub struct Invoke {
 }
 
 /// `invoke`'s answer when it went through: `ok`, and optionally a notice
-/// shown once and a text copied to the clipboard.
+/// shown once, a text copied to the clipboard and a request to read the
+/// pages again.
+///
+/// Build it with `..Default::default()` (or [`Done::default`]) so that a
+/// new optional field never breaks the call site.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Done {
     /// A text shown once, in the control.
@@ -459,6 +476,11 @@ pub struct Done {
     /// A text copied to the clipboard, at most [`MAX_COPY_CHARS`]
     /// characters.
     pub copy: Option<String>,
+    /// Asks Settings to read the pages and their texts again, with the
+    /// `{"reload": "pages"}` effect: for a provider whose work installs or
+    /// removes a page. When `copy` is set too, `effects` lists `copy` first,
+    /// then `reload`.
+    pub reload_pages: bool,
 }
 
 impl Done {
@@ -469,14 +491,27 @@ impl Done {
         if let Some(notice) = &self.notice {
             result.insert("notice".into(), notice.to_value()?);
         }
+        let mut effects = Vec::new();
         if let Some(text) = &self.copy {
             if text.chars().count() > MAX_COPY_CHARS {
                 return Err(internal(format!("a copy over {MAX_COPY_CHARS} characters")));
             }
-            result.insert("effects".into(), json!([{ "copy": { "text": text } }]));
+            effects.push(json!({ "copy": { "text": text } }));
+        }
+        if self.reload_pages {
+            effects.push(reload_pages_effect());
+        }
+        if !effects.is_empty() {
+            result.insert("effects".into(), Value::Array(effects));
         }
         Ok(Value::Object(result))
     }
+}
+
+/// The closed effect that asks Settings to read the pages again: the object
+/// `{"reload": "pages"}`, with no other field.
+fn reload_pages_effect() -> Value {
+    json!({ "reload": "pages" })
 }
 
 /// What a live provider does with each operation.
@@ -657,6 +692,7 @@ mod tests {
                 Some(id) if self.rows.iter().any(|row| row.id == id) => Ok(Done {
                     notice: Some(Text::key("t.copied", "ID copied")),
                     copy: Some(id.to_string()),
+                    ..Done::default()
                 }),
                 Some(_) => Err(LiveError::new(LiveCode::RowUnknown, "gone").with_key("t.gone")),
             }
@@ -813,14 +849,64 @@ mod tests {
         row.state = RowState::Busy;
         assert_eq!(row.to_value().unwrap()["state"], json!("busy"));
         let copy = Done {
-            notice: None,
             copy: Some("é".repeat(MAX_COPY_CHARS)),
+            ..Done::default()
         };
         assert!(copy.to_result().is_ok());
         let copy = Done {
-            notice: None,
             copy: Some("é".repeat(MAX_COPY_CHARS + 1)),
+            ..Done::default()
         };
         assert!(copy.to_result().is_err());
+    }
+
+    #[test]
+    fn nothing_asked_writes_no_effects() {
+        assert_eq!(Done::default().to_result().unwrap(), json!({"ok": true}));
+        let snapshot = Snapshot::default().to_result().unwrap();
+        assert!(!snapshot.contains_key("effects"));
+    }
+
+    #[test]
+    fn a_done_asks_for_the_pages_to_be_read_again() {
+        let reload = Done {
+            reload_pages: true,
+            ..Done::default()
+        };
+        assert_eq!(
+            reload.to_result().unwrap(),
+            json!({"ok": true, "effects": [{"reload": "pages"}]})
+        );
+        let both = Done {
+            notice: Some(Text::key("t.installed", "Installed")),
+            copy: Some("nvidia-open".into()),
+            reload_pages: true,
+        };
+        assert_eq!(
+            both.to_result().unwrap(),
+            json!({
+                "ok": true,
+                "notice": {"key": "t.installed", "fallback": "Installed"},
+                "effects": [{"copy": {"text": "nvidia-open"}}, {"reload": "pages"}]
+            })
+        );
+    }
+
+    #[test]
+    fn a_snapshot_asks_for_the_pages_to_be_read_again() {
+        let snapshot = Snapshot {
+            watch: vec!["/var/lib/toy".into()],
+            reload_pages: true,
+            ..Snapshot::default()
+        };
+        assert_eq!(
+            Value::Object(snapshot.to_result().unwrap()),
+            json!({
+                "values": {},
+                "lists": {},
+                "watch": ["/var/lib/toy"],
+                "effects": [{"reload": "pages"}]
+            })
+        );
     }
 }
