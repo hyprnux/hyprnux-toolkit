@@ -57,8 +57,11 @@ the session calls a `session_handle` (Session), both under
   paths do not clash) and returns its answer, errors included: the error name
   and message are passed through unchanged. The one rule on the content is that
   no restore token goes to an app: a `Start` answer carries no `restore_data`
-  and `persist_mode` 0, and a `restore_data` an app brings in `SelectSources`
-  is dropped before xdph sees it (see [Decisions](#decisions)).
+  and `persist_mode` 0, the answers to `CreateSession` and `SelectSources`
+  carry neither, and a `restore_data` an app brings in `SelectSources` is
+  dropped before xdph sees it (see [Decisions](#decisions));
+- forgets what a frontend held when that frontend goes away (see [When the
+  frontend goes away](#when-the-frontend-goes-away)).
 
 The video does not pass through the relay or the backend: `Start` returns
 PipeWire node ids, and the app opens them itself.
@@ -130,6 +133,13 @@ shows, or the request is the same gesture's replay, from the relay's own data.
 An empty or malformed `app_id` stays "the picker, nothing learned, nothing
 replayed", the app's data dropped as well.
 
+The same strip applies to the answers to `CreateSession` and `SelectSources`:
+no `restore_data` and no `persist_mode` in either, whatever the backend put
+there (xdph puts nothing of the sort in them, but the frontend would store
+what it finds for the app all the same, so the relay does not rely on the
+backend). Their other keys come through unchanged, and a `Start` answer is
+the only one that says `persist_mode` 0.
+
 Why: the frontend stores the token a `Start` answer carries in its permission
 store, under the same app id, and xdph restores a source without a picker for
 whoever presents it. The app id of a host app is forgeable, so a token handed
@@ -147,7 +157,13 @@ is the opposite, see [Options not taken](#options-not-taken).
 ### The bound of the same gesture
 
 5 seconds (`GESTURE_WINDOW`), counted on the monotonic clock from the user's
-choice. A replay does not extend it and an open session does not either. The
+choice: the moment the backend granted the session's `SelectSources` (where
+xdph shows its picker), kept on the session and handed to what the `Start`
+learns. It is not counted from the end of `Start`, which a slow or held call
+may delay by seconds: a slow `Start` does not give the choice more time. A
+`Start` with no granted `SelectSources` before it has no choice to count from,
+so it keeps no gesture at all. A replay does not extend the window and an open
+session does not either. The
 `app_id` is the browser, not the site: a share that stays open for an hour
 must not let another tab in without a question. Chrome and Electron open two
 or three sessions within a second of one share, which is what the window is
@@ -212,15 +228,25 @@ name and object, for a picker and a settings page:
 
 | Method | Returns |
 |--------|---------|
-| `PendingRequests()` | `a(sssbusssxs)`, one row per request in progress, the oldest first: `app_id`, readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether a preference may be kept for that id, then the preference the relay holds for that app: kind (`0` and empty texts when none), output, window class, readable name, date (unix seconds), and last the request's id |
+| `PendingRequests()` | `a(sssbusssxs)`, one row per request in progress, the oldest first: `app_id` (cleaned, see below), readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether a preference may be kept for that id, then the preference the relay holds for that app: kind (`0` and empty texts when none), output, window class, readable name, date (unix seconds), and last the request's id |
 | `Answer(sb)` | `()`: `request` (an id from `PendingRequests`), `remember` (what the user chose in the picker). Accepted for a request still in progress and listed, once |
-| `RememberedApps()` | `a(sssusssx)`: `app_id`, name, icon, kind, output, window class, readable name, saved at (unix seconds) |
+| `RememberedApps()` | `a(sssusssx)`: `app_id` (cleaned, see below), name, icon, kind, output, window class, readable name, saved at (unix seconds) |
 | `Revoke(s)` | `b`: whether there was a preference; also forgets the same-gesture memory |
 | `RevokeAll()` | `u`: how many preferences went |
 | property `version` | `u` = 2 (1 had neither the request id nor `Answer`) |
 
 No reply carries restore data or a token: the relay does not keep any on disk
 and never hands out the one in memory.
+
+**The app id is cleaned** before it is shown, like every other text these
+replies carry: control characters removed, at most 255 bytes, cut on a
+character boundary. The id comes from the calling app's unit name through the
+frontend and is whatever its caller made it, and a picker draws it. When the
+app has no desktop file the readable name is that cleaned id. The cleaning
+changes nothing about what the relay decides: whether a preference may be kept
+(`remember_allowed`), which preference is shown and which desktop file is looked
+up all use the id as it came, so an id that is not a plain one finds nothing,
+whatever it looks like once cleaned.
 
 **The request id** is the relay's own opaque name for a request (`req-<n>` from
 a counter that starts at 1 and never repeats over the life of the process). It
@@ -262,6 +288,23 @@ process id) and serves it only if the user id is the relay's own **and**
 The launcher must be a compiled executable. A script would show as its
 interpreter in `/proc/<pid>/exe` (`/usr/bin/bash`, `/usr/bin/python3`), which
 is not on the list and which no one should add.
+
+**After a system update.** When the package that owns a program is updated
+while the program runs (the shell and the Settings app run for the whole
+session), the kernel reports the path of its old, replaced file with a
+` (deleted)` suffix: `/usr/bin/quickshell (deleted)`. Refusing that would shut
+the shell out of the interface after every update until it restarts, so exactly
+one ` (deleted)` suffix, with its space, is removed before the comparison with
+the list. Still refused: two suffixes, a path that is not on the list (with or
+without the suffix), the suffix anywhere but at the end, and any variant of its
+spelling.
+
+The cost, taken knowingly: a file really named `… (deleted)` in the same folder
+would pass for the program it is named after. No such file can exist in
+`/usr/bin` or `/usr/lib/hyprnux`, where only root writes, which is why the
+suffix is accepted at all. A process in a mount namespace of its own could put
+a program under the plain listed path just as well, so the suffix gives it
+nothing it did not have.
 
 Anyone else gets `AccessDenied`, whatever they ask. Debug builds (never release
 builds: the code is compiled out) read one more path from
@@ -311,6 +354,34 @@ Compared with what it can already do as the same user:
   token to present later.
 - Calling the relay's ScreenCast methods directly: refused (not the
   frontend).
+
+## When the frontend goes away
+
+A session belongs to the frontend connection that created it: only that
+connection may close it, start it or answer for it. When the frontend exits,
+crashes or is restarted, a new connection takes its place and can do none of
+that for the old sessions, which would pile up (256 at most) and leave a
+picker up that nobody can answer. So the relay listens to the bus daemon's
+`NameOwnerChanged` (only the daemon's own signals count: the sender is checked)
+and, when a frontend connection is gone, in one step:
+
+- forgets its sessions and takes their objects off the bus;
+- forgets the requests in progress for them (a picker no longer lists them);
+- forgets the same-gesture memory of the apps of those sessions (a preference
+  stays: it is the user's, not the frontend's);
+- tells xdph, one best-effort call after the other from a thread of its own,
+  to close the requests (a picker xdph shows may then go away) and the sessions
+  (a capture that nobody can stop any more ends). A backend that does not answer
+  changes nothing here.
+
+"Gone" is: a connection whose own unique name lost its owner (it closed), or the
+frontend's well-known name (`org.freedesktop.portal.Desktop`) leaving its owner,
+whether it became free or another connection took it. The connection that held
+the name is the one whose sessions go. Any other name changing owner is none of
+the relay's business, and a connection that held nothing of ours changes
+nothing. A gesture is not tied to a connection; only those of the apps of the
+sessions that went are forgotten, so a gesture whose session had already ended
+lives out its 5 seconds.
 
 ## Revocation
 
@@ -447,6 +518,20 @@ What it takes to put the relay in the path, none of it done here:
    prints its selection (see [How the picker says
    "remember"](#how-the-picker-says-remember)), and `RememberedApps`/`Revoke`
    from a settings page.
+5. **Harden the systemd unit** (`data/xdg-desktop-portal-hyprnux-screencast.service`),
+   once it can be tried for real: `ProtectSystem=` with `ReadWritePaths=` for
+   the state folder only, `PrivateTmp=`, `RestrictNamespaces=`,
+   `SystemCallFilter=` and `RestrictSUIDSGID=`. Not done in this package: each
+   directive can stop the relay from starting or from reaching the bus, its
+   state file or the desktop files it reads, and only a real session shows
+   which, so the list is written down here and left for the hook-up.
+6. **Purge the old tokens from the frontend's permission store** at hook-up
+   time. Tokens an earlier routing let the frontend store (xdph's, with
+   `persist_mode` 2) stay there under their app ids, and xdph restores a source
+   without a picker for whoever presents one when the relay is not in the path.
+   The relay drops what an app presents to it, but the store is the frontend's
+   and the relay does not touch it (see [Revocation](#revocation)): clear it
+   once, when the routing changes.
 
 ## Not covered
 
@@ -467,6 +552,14 @@ What it takes to put the relay in the path, none of it done here:
   persistence copes with a token that never comes: not observed here.
 - The caller check against a pid reused between the credentials call and the
   `/proc` read, or a program that `exec`s into a listed one after connecting.
+  The ` (deleted)` suffix is tested on the path alone (a unit test), not on a
+  program that is really updated while it runs.
+- The loss of a frontend is tested by the frontend letting go of its name on a
+  private bus; a frontend connection that really dies (and the daemon's two
+  signals that follow) is covered for what the signals say, by a table on the
+  signal's three names, not by killing a process. Whether xdph dismisses a
+  picker or ends a capture when told to close its request or its session is
+  not observed here.
 - A real picker of ours: the flow of [How the picker says
   "remember"](#how-the-picker-says-remember) is tested with a fake picker (the
   test program calls `PendingRequests` and `Answer` while a fake backend holds
