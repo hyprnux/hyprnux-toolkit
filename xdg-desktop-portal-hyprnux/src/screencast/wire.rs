@@ -3,9 +3,10 @@
 //! [`crate::decision`], and building the restore data the backend gets back.
 //!
 //! The restore data is the backend's own: `(suv)` = provider, version of its
-//! format, private payload. The relay keeps the payload as the bytes of its
-//! D-Bus serialization and never looks inside, except for a readable output
-//! name to show to the user.
+//! format, private payload. The relay holds the payload (for a few seconds, in
+//! memory) as the bytes of its D-Bus serialization and only looks inside for
+//! two facts a user could read on screen: the output name and the window
+//! class, when the payload is a dictionary that has them.
 
 use std::collections::HashMap;
 
@@ -13,8 +14,8 @@ use zbus::zvariant::serialized::{Context, Data};
 use zbus::zvariant::{to_bytes, Endian, OwnedValue, StructureBuilder, Value};
 
 use crate::decision::{
-    is_one_known_type, Asked, Grant, Outcome, Persist, Restore, MAX_PROVIDER_LEN, MAX_RESTORE_DATA,
-    MAX_TARGET_NAME_LEN,
+    is_one_known_type, Asked, Grant, Outcome, Persist, Restore, Target, MAX_PROVIDER_LEN,
+    MAX_RESTORE_DATA, MAX_TARGET_TEXT_LEN, SOURCE_MONITOR, SOURCE_WINDOW,
 };
 
 /// `v` wrappers peeled off: a value inside `a{sv}` or a `v` field may be
@@ -138,9 +139,10 @@ pub fn restore_to_value(restore: &Restore) -> Option<OwnedValue> {
     OwnedValue::try_from(Value::Structure(structure)).ok()
 }
 
-/// A readable name for the target, best effort: the `output` the backend put
-/// in its restore data, when it is a dictionary with one.
-fn output_name(restore_data: &Value<'_>) -> Option<String> {
+/// The text under `key` in the private payload of a `(suv)` restore value,
+/// when the payload is a dictionary with a string there. Best effort: the
+/// payload is the backend's own and its keys are not a contract.
+fn payload_text(restore_data: &Value<'_>, key: &str) -> Option<String> {
     let Value::Structure(structure) = plain(restore_data) else {
         return None;
     };
@@ -148,9 +150,33 @@ fn output_name(restore_data: &Value<'_>) -> Option<String> {
         return None;
     };
     dict.iter()
-        .find(|(key, _)| as_str(key) == Some("output"))
+        .find(|(k, _)| as_str(k) == Some(key))
         .and_then(|(_, value)| as_str(value))
         .map(str::to_string)
+}
+
+/// What a picker needs to find a source again, from the facts the backend
+/// gave: the output name (`output` of the restore payload, else the stream's
+/// `mapping_id` or `id` for a monitor) and the window class (`windowClass`).
+fn target_from(kind: u32, restore_data: &Value<'_>, stream_id: Option<String>) -> Target {
+    let clean = |text: Option<String>| clean_text(&text.unwrap_or_default(), MAX_TARGET_TEXT_LEN);
+    let output = clean(
+        payload_text(restore_data, "output")
+            .filter(|o| !o.is_empty())
+            .or_else(|| stream_id.filter(|_| kind == SOURCE_MONITOR)),
+    );
+    let class = clean(payload_text(restore_data, "windowClass"));
+    let name = match kind {
+        SOURCE_WINDOW if !class.is_empty() => class.clone(),
+        _ if !output.is_empty() => output.clone(),
+        _ => class.clone(),
+    };
+    Target {
+        kind,
+        output,
+        class,
+        name,
+    }
 }
 
 /// `(source type, id)` of each stream of a `streams` value (`a(ua{sv})`).
@@ -210,12 +236,10 @@ fn grant_from(results: &HashMap<String, OwnedValue>, asked: Asked) -> Option<(Gr
     if !is_one_known_type(target_type) || asked.types & target_type == 0 {
         return None;
     }
-    let name = output_name(restore_value).or(id).unwrap_or_default();
     Some((
         Grant {
             asked,
-            target_type,
-            target_name: clean_text(&name, MAX_TARGET_NAME_LEN),
+            target: target_from(target_type, restore_value, id),
             restore,
         },
         persist,
@@ -225,7 +249,7 @@ fn grant_from(results: &HashMap<String, OwnedValue>, asked: Asked) -> Option<(Gr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decision::{SOURCE_MONITOR, SOURCE_VIRTUAL, SOURCE_WINDOW};
+    use crate::decision::SOURCE_VIRTUAL;
 
     fn dict(pairs: &[(&str, Value<'static>)]) -> Value<'static> {
         let map: HashMap<String, Value<'static>> = pairs
@@ -410,10 +434,63 @@ mod tests {
             panic!("a grant is expected");
         };
         assert_eq!(persist, Persist::Always);
-        assert_eq!(grant.target_type, SOURCE_MONITOR);
-        assert_eq!(grant.target_name, "DP-2");
+        assert_eq!(grant.target.kind, SOURCE_MONITOR);
+        assert_eq!(grant.target.output, "DP-2");
+        assert_eq!(grant.target.name, "DP-2");
+        assert!(grant.target.class.is_empty());
         assert_eq!(grant.asked, monitor());
         assert_eq!(grant.restore.provider, "hyprland");
+    }
+
+    #[test]
+    fn a_window_grant_carries_the_class_and_no_output() {
+        let payload = dict(&[
+            ("windowClass", Value::from("firefox".to_string())),
+            ("windowHandle", Value::from(77u64)),
+            ("output", Value::from(String::new())),
+        ]);
+        let structure = StructureBuilder::new()
+            .add_field("hyprland".to_string())
+            .add_field(3u32)
+            .append_field(Value::Value(Box::new(payload)))
+            .build()
+            .unwrap();
+        let restore = OwnedValue::try_from(Value::Structure(structure)).unwrap();
+        let res = results(
+            vec![stream(Some(SOURCE_WINDOW), None)],
+            Some(restore),
+            Some(2),
+        );
+        let window = Asked {
+            types: SOURCE_WINDOW,
+            multiple: false,
+        };
+        let Outcome::Granted(Some((grant, _))) = outcome(0, &res, window) else {
+            panic!("a grant is expected");
+        };
+        assert_eq!(grant.target.kind, SOURCE_WINDOW);
+        assert_eq!(grant.target.class, "firefox");
+        assert_eq!(grant.target.name, "firefox");
+        assert!(grant.target.output.is_empty());
+        assert!(grant.target.identifies());
+    }
+
+    #[test]
+    fn a_stream_id_is_an_output_for_a_monitor_and_nothing_for_a_window() {
+        let res = results(
+            vec![stream(Some(SOURCE_WINDOW), Some("DP-3"))],
+            Some(restore_value("")),
+            Some(2),
+        );
+        let window = Asked {
+            types: SOURCE_WINDOW,
+            multiple: false,
+        };
+        let Outcome::Granted(Some((grant, _))) = outcome(0, &res, window) else {
+            panic!("a grant is expected");
+        };
+        assert!(grant.target.output.is_empty(), "{:?}", grant.target);
+        assert!(!grant.target.identifies());
     }
 
     #[test]
@@ -435,7 +512,8 @@ mod tests {
         let Outcome::Granted(Some((grant, _))) = outcome(0, &res, monitor()) else {
             panic!("a grant is expected");
         };
-        assert_eq!(grant.target_name, "monitor:1");
+        assert_eq!(grant.target.output, "monitor:1");
+        assert_eq!(grant.target.name, "monitor:1");
         assert_eq!(clean_text(&"é".repeat(200), 5), "éé");
     }
 
@@ -453,7 +531,7 @@ mod tests {
         let Outcome::Granted(Some((grant, _))) = outcome(0, &res, window) else {
             panic!("a grant is expected");
         };
-        assert_eq!(grant.target_type, SOURCE_WINDOW);
+        assert_eq!(grant.target.kind, SOURCE_WINDOW);
         // With several types asked and no type given, nothing is kept.
         let both = Asked {
             types: SOURCE_MONITOR | SOURCE_WINDOW,

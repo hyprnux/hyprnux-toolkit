@@ -7,9 +7,16 @@
 //!
 //! What it cannot prove: how the real xdph and the real frontend behave.
 //! The fake backend only keeps the contract the interface XML states.
+//!
+//! The relay's own (control) interface only serves a closed list of programs,
+//! and this test program is not in it. A DEBUG build of the relay (which is
+//! what `cargo test` builds) reads the path of one more program from an
+//! environment variable, compiled out of release builds; the fixture gives it
+//! this test program's own path, except in the test that checks a program
+//! outside the list is refused. So these tests need a debug build.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
@@ -36,10 +43,53 @@ const SC: &str = "org.freedesktop.impl.portal.ScreenCast";
 const CONTROL: &str = "org.freedesktop.impl.portal.desktop.hyprnux.ScreenCastRelay";
 const APP: &str = "org.example.Recorder";
 const OBJECTS: u32 = 40;
+/// The debug-build hook that lets one more program use the control interface.
+const TEST_CALLER_ENV: &str = "HYPRNUX_SCREENCAST_TEST_CALLER_EXE";
+/// The environment variable that lets the relay log an app id.
+const DEBUG_ENV: &str = "HYPRNUX_SCREENCAST_DEBUG";
+/// Longer than the window in which a second session is the same gesture.
+const PAST_THE_GESTURE: Duration = Duration::from_millis(5300);
 
 type Reply = (u32, HashMap<String, OwnedValue>);
 /// A D-Bus error: its name and its message.
 type Failure = (String, String);
+/// A row of `PendingRequests`: app id, name, icon, remember allowed, then the
+/// preference (kind, output, window class, readable name, date).
+type PendingRow = (
+    String,
+    String,
+    String,
+    bool,
+    u32,
+    String,
+    String,
+    String,
+    i64,
+);
+/// A row of `RememberedApps`: app id, name, icon, kind, output, window class,
+/// readable name, date.
+type RememberedRow = (String, String, String, u32, String, String, String, i64);
+
+/// How a fixture starts the relay.
+#[derive(Clone, Copy)]
+struct Options {
+    /// The fake backend is on the bus.
+    backend: bool,
+    /// This test program is on the relay's list of control callers.
+    listed: bool,
+    /// The relay is in debugging mode (it may log an app id).
+    debug: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            backend: true,
+            listed: true,
+            debug: false,
+        }
+    }
+}
 
 fn request(n: u32) -> String {
     format!("/org/freedesktop/portal/desktop/request/1_9/r{n}")
@@ -100,6 +150,8 @@ struct Backend {
     mode: Arc<Mutex<StartMode>>,
     /// While set, `Start` waits (without blocking the backend's other calls).
     held: Arc<Mutex<bool>>,
+    /// While set, `SelectSources` waits: where xdph shows its picker.
+    held_select: Arc<Mutex<bool>>,
     fail_create: Arc<Mutex<bool>>,
 }
 
@@ -241,6 +293,10 @@ impl Backend {
         options: HashMap<String, OwnedValue>,
     ) -> zbus::fdo::Result<Reply> {
         self.record("SelectSources", &handle, &session_handle, app_id, &options);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while *self.held_select.lock().unwrap() && Instant::now() < deadline {
+            YieldNow(false).await;
+        }
         Ok((0, HashMap::new()))
     }
 
@@ -343,7 +399,10 @@ struct Fixture {
     log: Arc<Mutex<Log>>,
     mode: Arc<Mutex<StartMode>>,
     held: Arc<Mutex<bool>>,
+    held_select: Arc<Mutex<bool>>,
     fail_create: Arc<Mutex<bool>>,
+    /// How the relay is started, now and after a restart.
+    options: Options,
     frontend: Connection,
     /// Every `Session.Closed` the frontend hears, as (sender, path). The
     /// bus delivers broadcasts from the backend and from strangers too, so a
@@ -359,10 +418,14 @@ struct Fixture {
 
 impl Fixture {
     fn start(name: &str) -> Self {
-        Self::start_with(name, true)
+        Self::start_with(name, Options::default())
     }
 
-    fn start_with(name: &str, with_backend: bool) -> Self {
+    fn start_with(name: &str, options: Options) -> Self {
+        assert!(
+            cfg!(debug_assertions),
+            "these tests need a debug build: the control-caller hook is compiled out of release builds"
+        );
         let scratch = ScratchDir::new(name);
         let root = scratch.path().to_path_buf();
         let state_home = root.join("state");
@@ -405,8 +468,9 @@ impl Fixture {
             source_type: 1,
         }));
         let held = Arc::new(Mutex::new(false));
+        let held_select = Arc::new(Mutex::new(false));
         let fail_create = Arc::new(Mutex::new(false));
-        let backend = with_backend.then(|| {
+        let backend = options.backend.then(|| {
             let mut builder = zbus::blocking::connection::Builder::address(address.as_str())
                 .unwrap()
                 .name(BACKEND)
@@ -417,6 +481,7 @@ impl Fixture {
                         log: log.clone(),
                         mode: mode.clone(),
                         held: held.clone(),
+                        held_select: held_select.clone(),
                         fail_create: fail_create.clone(),
                     },
                 )
@@ -480,7 +545,9 @@ impl Fixture {
             log,
             mode,
             held,
+            held_select,
             fail_create,
+            options,
             frontend,
             closed,
             relay: None,
@@ -495,21 +562,45 @@ impl Fixture {
     fn spawn_relay(&mut self) {
         let mut last = String::new();
         for _ in 0..10 {
-            let mut child = Reap(
-                Command::new(env!("CARGO_BIN_EXE_xdg-desktop-portal-hyprnux-screencast"))
-                    .env("DBUS_SESSION_BUS_ADDRESS", &self.address)
-                    .env("HOME", &self.root)
-                    .env("XDG_STATE_HOME", &self.state_home)
-                    .env("XDG_DATA_HOME", &self.data_home)
-                    .env("XDG_DATA_DIRS", self.root.join("sysdata"))
-                    .spawn()
-                    .expect("the relay must start"),
-            );
+            let mut command =
+                Command::new(env!("CARGO_BIN_EXE_xdg-desktop-portal-hyprnux-screencast"));
+            command
+                .env("DBUS_SESSION_BUS_ADDRESS", &self.address)
+                .env("HOME", &self.root)
+                .env("XDG_STATE_HOME", &self.state_home)
+                .env("XDG_DATA_HOME", &self.data_home)
+                .env("XDG_DATA_DIRS", self.root.join("sysdata"))
+                .env_remove(TEST_CALLER_ENV)
+                .env_remove(DEBUG_ENV)
+                // Everything the relay says goes to a file, for the tests
+                // that read what it logs.
+                .stderr(
+                    OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(self.log_file())
+                        .unwrap(),
+                );
+            if self.options.listed {
+                command.env(TEST_CALLER_ENV, std::env::current_exe().unwrap());
+            }
+            if self.options.debug {
+                command.env(DEBUG_ENV, "1");
+            }
+            let mut child = Reap(command.spawn().expect("the relay must start"));
             let deadline = Instant::now() + Duration::from_secs(15);
             loop {
+                // `Ping` is answered on any path and is not the control
+                // interface, so it works for a caller the relay refuses.
                 if self
                     .frontend
-                    .call_method(Some(RELAY), PATH, Some(CONTROL), "RememberedApps", &())
+                    .call_method(
+                        Some(RELAY),
+                        PATH,
+                        Some("org.freedesktop.DBus.Peer"),
+                        "Ping",
+                        &(),
+                    )
                     .is_ok()
                 {
                     self.relay = Some(child);
@@ -539,6 +630,16 @@ impl Fixture {
         self.state_home
             .join("hyprnux")
             .join("screencast-relay.json")
+    }
+
+    /// Where the relay's standard error goes (every instance appends).
+    fn log_file(&self) -> PathBuf {
+        self.root.join("relay.log")
+    }
+
+    /// What the relay has logged so far.
+    fn relay_log(&self) -> String {
+        fs::read_to_string(self.log_file()).unwrap_or_default()
     }
 
     /// The unique bus name of the running relay.
@@ -684,9 +785,37 @@ impl Fixture {
         self.last_call("SelectSources")
     }
 
+    /// A whole portal exchange (create, select, start) on its own thread,
+    /// for a test that looks at the relay while the backend is asking.
+    fn share_in_background(
+        &self,
+        n: u32,
+        app: &str,
+    ) -> thread::JoinHandle<Result<(), zbus::Error>> {
+        let frontend = self.frontend.clone();
+        let app = app.to_string();
+        thread::spawn(move || {
+            let handle = ObjectPath::try_from(request(n)).unwrap();
+            let session = ObjectPath::try_from(session(n)).unwrap();
+            let options: HashMap<String, Value<'_>> = HashMap::new();
+            let body = (&handle, &session, app.as_str(), &options);
+            frontend.call_method(Some(RELAY), PATH, Some(SC), "CreateSession", &body)?;
+            frontend.call_method(Some(RELAY), PATH, Some(SC), "SelectSources", &body)?;
+            frontend
+                .call_method(
+                    Some(RELAY),
+                    PATH,
+                    Some(SC),
+                    "Start",
+                    &(&handle, &session, app.as_str(), "", &options),
+                )
+                .map(|_| ())
+        })
+    }
+
     // -- the relay's control interface --
 
-    fn pending(&self) -> Vec<(String, String, String, bool)> {
+    fn pending(&self) -> Vec<PendingRow> {
         self.frontend
             .call_method(Some(RELAY), PATH, Some(CONTROL), "PendingRequests", &())
             .unwrap()
@@ -695,7 +824,24 @@ impl Fixture {
             .unwrap()
     }
 
-    fn remembered(&self) -> Vec<(String, String, String, u32, String, i64)> {
+    /// The error name a control call is refused with.
+    fn control_refusal(&self, member: &str, app: Option<&str>) -> String {
+        let result = match app {
+            Some(app) => {
+                self.frontend
+                    .call_method(Some(RELAY), PATH, Some(CONTROL), member, &(app,))
+            }
+            None => self
+                .frontend
+                .call_method(Some(RELAY), PATH, Some(CONTROL), member, &()),
+        };
+        match result {
+            Err(zbus::Error::MethodError(name, _, _)) => name.to_string(),
+            other => panic!("{member} was not refused: {other:?}"),
+        }
+    }
+
+    fn remembered(&self) -> Vec<RememberedRow> {
         self.frontend
             .call_method(Some(RELAY), PATH, Some(CONTROL), "RememberedApps", &())
             .unwrap()
@@ -811,7 +957,13 @@ fn sr2_the_backends_errors_come_back_untouched() {
 
 #[test]
 fn sr3_a_backend_that_is_not_there_is_reported_and_nothing_is_kept() {
-    let f = Fixture::start_with("sr3", false);
+    let f = Fixture::start_with(
+        "sr3",
+        Options {
+            backend: false,
+            ..Options::default()
+        },
+    );
     let (name, _) = f.create(1, APP).unwrap_err();
     assert!(
         name.ends_with("ServiceUnknown") || name.ends_with("NameHasNoOwner"),
@@ -822,56 +974,56 @@ fn sr3_a_backend_that_is_not_there_is_reported_and_nothing_is_kept() {
 }
 
 #[test]
-fn sr4_a_remembered_choice_is_written_private_and_replayed_after_a_restart() {
+fn sr4_a_remembered_choice_is_a_private_preference_and_never_a_silent_replay() {
     let mut f = Fixture::start("sr4");
     f.grant(4242, Remember::Permanent);
-    // A fresh choice: the backend's answer goes back to the frontend as it is.
-    let (_, results) = f.share(1, APP, &[]).unwrap();
-    assert!(results.contains_key("restore_data"), "{results:?}");
-    assert_eq!(
-        results
-            .get("persist_mode")
-            .and_then(|v| u32::try_from(v.clone()).ok()),
-        Some(2)
-    );
-    // The relay kept the grant: the file is 0600 in a 0700 folder.
+    // A fresh choice with "remember" on. The app asked for no persistence:
+    // whatever the backend answered, it is handed no restore data and no
+    // persistence mode.
+    let (response, results) = f.share(1, APP, &[]).unwrap();
+    assert_eq!(response, 0);
+    assert!(results.contains_key("streams"));
+    assert!(!results.contains_key("restore_data"), "{results:?}");
+    assert!(!results.contains_key("persist_mode"), "{results:?}");
+    // The relay kept a preference: the file is 0600 in a 0700 folder, and
+    // holds the app, the kind of source and the output, nothing else.
     assert_eq!(mode_of(&f.state_file()), 0o600);
     assert_eq!(mode_of(f.state_file().parent().unwrap()), 0o700);
     let text = fs::read_to_string(f.state_file()).unwrap();
-    assert!(text.contains(APP) && text.contains("hyprland"), "{text}");
-    assert!(
-        !text.contains("token"),
-        "the payload is opaque (hex), never plain: {text}"
-    );
-    assert_eq!(f.remembered().len(), 1);
-    assert_eq!(f.remembered()[0].0, APP);
-    assert_eq!(f.remembered()[0].3, 1, "a monitor");
-    assert_eq!(f.remembered()[0].4, "DP-2");
+    assert!(text.contains(APP) && text.contains("DP-2"), "{text}");
+    for secret in ["token", "hyprland", "restore", "provider", "payload"] {
+        assert!(!text.contains(secret), "{secret} is on disk: {text}");
+    }
+    let rows = f.remembered();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, APP);
+    assert_eq!(rows[0].3, 1, "a monitor");
+    assert_eq!(rows[0].4, "DP-2", "the output");
+    assert_eq!(rows[0].6, "DP-2", "the readable name");
 
-    // Another session of the same app a moment later: replayed.
+    // Another session of the same app a moment later is the same gesture:
+    // replayed from memory, no picker. The app still gets no persistence it
+    // did not ask for.
     f.grant(4343, Remember::Permanent);
     let select = f.select_only(2, APP, &[]);
     assert_eq!(token_in(&select), Some(4242), "{select:?}");
     assert_eq!(select.persist_mode, Some(2));
-    // The app asked for no persistence: a replay is not allowed to promise
-    // it any, whatever the backend answered.
     let (response, results) = f.start_call(2, APP).unwrap();
     assert_eq!(response, 0);
     assert!(results.contains_key("streams"));
     assert!(!results.contains_key("restore_data"), "{results:?}");
     assert!(!results.contains_key("persist_mode"), "{results:?}");
 
-    // After a restart nothing is in memory: the file brings it back.
+    // After a restart nothing is in memory and the file holds no restore
+    // data: the app is asked again, but the preference is still there.
     f.restart_relay();
     f.grant(4444, Remember::No);
     let select = f.select_only(3, APP, &[]);
-    assert!(
-        select.restore.is_some(),
-        "replayed from the file: {select:?}"
-    );
-    assert_eq!(token_in(&select), Some(4343), "the rotated data was kept");
-    // The app asked for permanent persistence itself: the answer says so.
-    f.restart_relay();
+    assert_eq!(select.restore, None, "no replay from the file: {select:?}");
+    assert_eq!(select.persist_mode, None);
+    assert_eq!(f.remembered().len(), 1);
+
+    // An app that asks for permanent persistence itself gets what it asked.
     f.grant(4545, Remember::Permanent);
     f.create(4, APP).unwrap();
     f.select(4, APP, &[("persist_mode", Value::from(2u32))])
@@ -955,29 +1107,32 @@ fn sr7_it_never_replays_for_what_it_must_not() {
 
 #[test]
 fn sr8_a_refused_replay_is_forgotten_and_the_picker_shows_next_time() {
-    let mut f = Fixture::start("sr8");
+    let f = Fixture::start("sr8");
     f.grant(4242, Remember::Permanent);
     f.share(1, APP, &[]).unwrap();
-    f.restart_relay();
-    // Replayed from the file, and the backend refuses (the target is gone).
+    // The same gesture is replayed, and the backend refuses (the target is
+    // gone).
     f.set_mode(StartMode::Refuse);
     f.create(2, APP).unwrap();
     f.select(2, APP, &[]).unwrap();
     assert!(f.last_call("SelectSources").restore.is_some());
     let (name, _) = f.start_call(2, APP).unwrap_err();
     assert_eq!(name, "org.freedesktop.DBus.Error.AccessDenied");
-    assert!(f.remembered().is_empty());
-    let text = fs::read_to_string(f.state_file()).unwrap();
-    assert!(!text.contains(APP), "{text}");
+    // The gesture is forgotten: the next request meets the picker. The
+    // preference is not (a refused replay says nothing about what the user
+    // chose last time).
     assert_eq!(f.select_only(3, APP, &[]).restore, None);
+    assert_eq!(f.remembered().len(), 1);
+    let text = fs::read_to_string(f.state_file()).unwrap();
+    assert!(text.contains(APP), "{text}");
 
     // Same when the replay ends in a cancel.
     f.grant(4242, Remember::Permanent);
     f.share(4, APP, &[]).unwrap();
-    f.restart_relay();
     f.set_mode(StartMode::Cancel);
     f.share(5, APP, &[]).unwrap();
-    assert!(f.remembered().is_empty());
+    assert_eq!(f.select_only(6, APP, &[]).restore, None);
+    assert_eq!(f.remembered().len(), 1);
 }
 
 #[test]
@@ -1177,38 +1332,23 @@ fn sr13_the_control_interface_says_who_is_being_asked() {
     assert!(f.pending().is_empty());
     *f.held.lock().unwrap() = true;
     f.grant(4242, Remember::Permanent);
-    let frontend = f.frontend.clone();
-    let waiter = thread::spawn(move || {
-        let handle = ObjectPath::try_from(request(5)).unwrap();
-        let session = ObjectPath::try_from(session(5)).unwrap();
-        let options: HashMap<String, Value<'_>> = HashMap::new();
-        let create = (&handle, &session, APP, &options);
-        frontend
-            .call_method(Some(RELAY), PATH, Some(SC), "CreateSession", &create)
-            .unwrap();
-        frontend
-            .call_method(Some(RELAY), PATH, Some(SC), "SelectSources", &create)
-            .unwrap();
-        frontend
-            .call_method(
-                Some(RELAY),
-                PATH,
-                Some(SC),
-                "Start",
-                &(&handle, &session, APP, "", &options),
-            )
-            .map(|_| ())
-    });
+    let waiter = f.share_in_background(5, APP);
     let pending = f.wait_for("a pending request", || {
         Some(f.pending()).filter(|p| !p.is_empty())
     });
+    // Nothing is remembered for this app yet: no preference to preselect.
     assert_eq!(
         pending,
         vec![(
             APP.to_string(),
             "Recorder".to_string(),
             "recorder-icon".to_string(),
-            true
+            true,
+            0,
+            String::new(),
+            String::new(),
+            String::new(),
+            0,
         )]
     );
     // While it waits, the frontend cancels the request: the backend hears it.
@@ -1242,34 +1382,23 @@ fn sr13_the_control_interface_says_who_is_being_asked() {
 fn sr14_a_pending_request_without_an_app_id_may_not_be_remembered() {
     let f = Fixture::start("sr14");
     *f.held.lock().unwrap() = true;
-    let frontend = f.frontend.clone();
-    let waiter = thread::spawn(move || {
-        let handle = ObjectPath::try_from(request(6)).unwrap();
-        let session = ObjectPath::try_from(session(6)).unwrap();
-        let options: HashMap<String, Value<'_>> = HashMap::new();
-        let body = (&handle, &session, "", &options);
-        frontend
-            .call_method(Some(RELAY), PATH, Some(SC), "CreateSession", &body)
-            .unwrap();
-        frontend
-            .call_method(Some(RELAY), PATH, Some(SC), "SelectSources", &body)
-            .unwrap();
-        frontend
-            .call_method(
-                Some(RELAY),
-                PATH,
-                Some(SC),
-                "Start",
-                &(&handle, &session, "", "", &options),
-            )
-            .map(|_| ())
-    });
+    let waiter = f.share_in_background(6, "");
     let pending = f.wait_for("a pending request", || {
         Some(f.pending()).filter(|p| !p.is_empty())
     });
     assert_eq!(
         pending,
-        vec![(String::new(), String::new(), String::new(), false)]
+        vec![(
+            String::new(),
+            String::new(),
+            String::new(),
+            false,
+            0,
+            String::new(),
+            String::new(),
+            String::new(),
+            0,
+        )]
     );
     *f.held.lock().unwrap() = false;
     waiter.join().unwrap().unwrap();
@@ -1296,4 +1425,207 @@ fn sr15_an_unreadable_state_file_means_nothing_is_remembered() {
     f.restart_relay();
     assert!(f.remembered().is_empty());
     assert_eq!(f.select_only(3, APP, &[]).restore, None);
+}
+
+#[test]
+fn sr16_a_program_outside_the_list_is_refused_on_the_control_interface() {
+    // The relay is started without the debug hook: this test program is not
+    // one of the programs it serves.
+    let f = Fixture::start_with(
+        "sr16",
+        Options {
+            listed: false,
+            ..Options::default()
+        },
+    );
+    // The portal side is not affected: the frontend is served, and the user
+    // chose to remember.
+    f.grant(4242, Remember::Permanent);
+    f.share(1, APP, &[]).unwrap();
+    let before = fs::read_to_string(f.state_file()).unwrap();
+    for (member, app) in [
+        ("PendingRequests", None),
+        ("RememberedApps", None),
+        ("Revoke", Some(APP)),
+        ("RevokeAll", None),
+    ] {
+        assert_eq!(
+            f.control_refusal(member, app),
+            "org.freedesktop.DBus.Error.AccessDenied",
+            "{member}"
+        );
+    }
+    // The refused calls changed nothing: the preference is still on disk and
+    // the same gesture still replays.
+    assert_eq!(fs::read_to_string(f.state_file()).unwrap(), before);
+    assert!(f.select_only(2, APP, &[]).restore.is_some());
+}
+
+#[test]
+fn sr17_the_picker_gets_the_preference_while_the_backend_asks() {
+    let mut f = Fixture::start("sr17");
+    f.grant(1, Remember::Permanent);
+    f.share(1, APP, &[]).unwrap();
+    // A new relay: the same gesture is forgotten, and the preference is read
+    // back from the file.
+    f.restart_relay();
+    *f.held_select.lock().unwrap() = true;
+    let waiter = f.share_in_background(2, APP);
+    let pending = f.wait_for("a pending request", || {
+        Some(f.pending()).filter(|p| !p.is_empty())
+    });
+    assert_eq!(pending.len(), 1);
+    let row = &pending[0];
+    assert_eq!((row.0.as_str(), row.3), (APP, true));
+    assert_eq!(
+        (row.4, row.5.as_str(), row.6.as_str(), row.7.as_str()),
+        (1, "DP-2", "", "DP-2")
+    );
+    assert!(row.8 > 1_600_000_000, "{}", row.8);
+    // The backend is held at `SelectSources`, where xdph shows its picker, and
+    // was sent a plain request: the picker is not skipped, the preference is
+    // for the user to confirm.
+    let select = f.wait_for("the backend's SelectSources", || {
+        f.calls("SelectSources")
+            .into_iter()
+            .find(|c| c.handle == request(2))
+    });
+    assert_eq!(select.restore, None);
+    assert_eq!(select.persist_mode, None);
+    assert!(f.calls("Start").iter().all(|c| c.handle != request(2)));
+    *f.held_select.lock().unwrap() = false;
+    waiter.join().unwrap().unwrap();
+    assert!(f.pending().is_empty());
+    assert_eq!(f.remembered().len(), 1);
+}
+
+#[test]
+fn sr18_a_replayed_request_shows_no_picker_so_it_is_not_pending() {
+    let f = Fixture::start("sr18");
+    f.grant(1, Remember::Permanent);
+    f.share(1, APP, &[]).unwrap();
+    *f.held_select.lock().unwrap() = true;
+    let waiter = f.share_in_background(2, APP);
+    let select = f.wait_for("the backend's SelectSources", || {
+        f.calls("SelectSources")
+            .into_iter()
+            .find(|c| c.handle == request(2))
+    });
+    assert!(select.restore.is_some(), "the same gesture is replayed");
+    assert!(f.pending().is_empty());
+    *f.held_select.lock().unwrap() = false;
+    waiter.join().unwrap().unwrap();
+}
+
+#[test]
+fn sr19_a_file_of_the_first_format_is_not_read_and_is_replaced() {
+    let mut f = Fixture::start("sr19");
+    let dir = f.state_home.join("hyprnux");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    // The first format kept the backend's restore data.
+    fs::write(
+        f.state_file(),
+        r#"{"version":1,"entries":[{"app_id":"org.example.Recorder","asked_types":3,
+            "asked_multiple":false,"target_type":1,"target_name":"DP-2",
+            "saved_at":1765324800,"provider":"hyprland","provider_version":3,
+            "data":"0001abff"}]}"#,
+    )
+    .unwrap();
+    fs::set_permissions(f.state_file(), fs::Permissions::from_mode(0o600)).unwrap();
+    f.restart_relay();
+    assert!(f.remembered().is_empty());
+    assert_eq!(f.select_only(1, APP, &[]).restore, None);
+    // The next "remember" writes the new format, with no restore data.
+    f.grant(4242, Remember::Permanent);
+    f.share(2, APP, &[]).unwrap();
+    let text = fs::read_to_string(f.state_file()).unwrap();
+    assert!(text.contains(APP) && text.contains("DP-2"), "{text}");
+    for old in ["provider", "0001abff", "asked_types"] {
+        assert!(!text.contains(old), "{old} is still on disk: {text}");
+    }
+}
+
+#[test]
+fn sr20_restore_data_is_never_handed_to_an_app_that_did_not_ask_for_it() {
+    let f = Fixture::start("sr20");
+    let persist_of = |results: &HashMap<String, OwnedValue>| {
+        results
+            .get("persist_mode")
+            .and_then(|v| u32::try_from(v.clone()).ok())
+    };
+    // One new session per answer.
+    let next = std::cell::Cell::new(0u32);
+    let answer = |asked: Option<u32>| {
+        let n = next.get() + 1;
+        next.set(n);
+        f.create(n, APP).unwrap();
+        let options: Vec<(&str, Value<'static>)> = asked
+            .map(|mode| vec![("persist_mode", Value::from(mode))])
+            .unwrap_or_default();
+        f.select(n, APP, &options).unwrap();
+        f.start_call(n, APP).unwrap().1
+    };
+    // The user ticked "remember" in the picker (the backend says so with
+    // restore data and mode 2), or a transient choice (mode 1).
+    for remember in [Remember::Permanent, Remember::Transient] {
+        f.grant(7, remember);
+        for asked in [None, Some(0)] {
+            let results = answer(asked);
+            assert!(!results.contains_key("restore_data"), "{asked:?}");
+            assert!(!results.contains_key("persist_mode"), "{asked:?}");
+            assert!(results.contains_key("streams"));
+        }
+    }
+    // An app that asked is given what it asked, no more.
+    f.grant(7, Remember::Permanent);
+    let results = answer(Some(1));
+    assert!(results.contains_key("restore_data"));
+    assert_eq!(persist_of(&results), Some(1));
+    let results = answer(Some(2));
+    assert!(results.contains_key("restore_data"));
+    assert_eq!(persist_of(&results), Some(2));
+    // Whatever the app was told, the relay kept the preference.
+    assert_eq!(f.remembered().len(), 1);
+}
+
+#[test]
+fn sr21_a_host_app_is_asked_again_once_the_gesture_is_over() {
+    let f = Fixture::start("sr21");
+    f.grant(4242, Remember::Permanent);
+    f.share(1, APP, &[]).unwrap();
+    assert!(
+        f.select_only(2, APP, &[]).restore.is_some(),
+        "inside the gesture"
+    );
+    // The app id of a host app is whatever its caller made it: after the few
+    // seconds of one gesture the picker shows again, "remember" or not. The
+    // preference stays, for the picker to preselect.
+    thread::sleep(PAST_THE_GESTURE);
+    f.grant(4343, Remember::Permanent);
+    let select = f.select_only(3, APP, &[]);
+    assert_eq!(select.restore, None, "{select:?}");
+    assert_eq!(select.persist_mode, None);
+    assert_eq!(f.remembered().len(), 1);
+}
+
+#[test]
+fn sr22_the_log_names_no_app_unless_debugging() {
+    let mut f = Fixture::start("sr22");
+    f.grant(1, Remember::Permanent);
+    f.share(1, APP, &[]).unwrap();
+    f.select_only(2, APP, &[]);
+    let line = "replaying the same gesture's choice";
+    f.wait_for("the replay line", || {
+        f.relay_log().contains(line).then_some(())
+    });
+    assert!(!f.relay_log().contains(APP), "{}", f.relay_log());
+    // In debugging mode the id is in the line.
+    f.options.debug = true;
+    f.restart_relay();
+    f.share(3, APP, &[]).unwrap();
+    f.select_only(4, APP, &[]);
+    f.wait_for("the app id in the log", || {
+        f.relay_log().contains(APP).then_some(())
+    });
 }

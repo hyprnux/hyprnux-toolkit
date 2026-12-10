@@ -3,13 +3,15 @@
 //!
 //! It receives `CreateSession`, `SelectSources` and `Start` from the portal
 //! frontend, forwards them to xdph with the same paths and arguments, and
-//! returns xdph's answer. In between it may replay a choice the user already
-//! made, so the picker does not show twice for one gesture or for an app the
-//! user asked to remember. See `docs/screencast-relay.md`.
+//! returns xdph's answer. In between it may replay the choice the user made a
+//! moment ago, so the picker does not show twice for one gesture, and it
+//! keeps a preference (never a capture right) for a picker to preselect. See
+//! `docs/screencast-relay.md`.
 //!
 //! Nothing starts this by itself: the portal frontend only calls it once the
 //! backend routing (`portals.conf`) names it for the ScreenCast interface.
 
+mod caller;
 mod control;
 mod decision;
 mod desktop;

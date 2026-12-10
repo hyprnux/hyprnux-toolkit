@@ -1,6 +1,7 @@
 //! The relay: `org.freedesktop.impl.portal.ScreenCast` on our own bus name,
 //! forwarding to the real backend (xdph) and deciding, from [`crate::decision`],
-//! when a choice the user already made may be replayed to it.
+//! when the choice the user made a moment ago may be replayed to it, and what
+//! to remember of the choice for a picker to preselect next time.
 //!
 //! What goes over the bus, and who is who:
 //!
@@ -15,8 +16,9 @@
 //!   either is forwarded to the backend; the backend's `Closed` on a session
 //!   is re-emitted from ours (see [`closed_upstream`]).
 //! - The backend's answers come back untouched, errors included (name and
-//!   message), except that a replayed `Start` is not allowed to promise the
-//!   app more persistence than the app asked for.
+//!   message), except that a `Start` answer never promises the app more
+//!   persistence than the app asked for: restore data the app did not ask
+//!   for is not handed on.
 //! - The video never passes through here: the backend's `Start` returns
 //!   PipeWire node ids and the app opens them itself.
 
@@ -33,6 +35,34 @@ use crate::decision::{is_trusted_app_id, Asked, Kept, Origin, Outcome, Verdict, 
 use crate::desktop::Lookup;
 use crate::store::Store;
 use crate::wire;
+
+/// One row of `PendingRequests`: the app id, its readable name and icon,
+/// whether a preference may be kept for it, and the preference it has (kind
+/// 0 and empty texts when none): kind, output, window class, readable name,
+/// date in unix seconds.
+pub type PendingRow = (
+    String,
+    String,
+    String,
+    bool,
+    u32,
+    String,
+    String,
+    String,
+    i64,
+);
+/// One row of `RememberedApps`: app id, readable name, icon, kind, output,
+/// window class, readable target name, date in unix seconds.
+pub type RememberedRow = (String, String, String, u32, String, String, String, i64);
+
+/// Whether the debugging mode is on (`HYPRNUX_SCREENCAST_DEBUG` set to
+/// something other than empty or `0`). Only then does the relay log an app id.
+pub fn debug_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("HYPRNUX_SCREENCAST_DEBUG").is_some_and(|v| !v.is_empty() && v != "0")
+    })
+}
 
 pub const BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.hyprnux.ScreenCast";
 pub const OBJECT_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -72,7 +102,7 @@ impl RelayError {
         }
     }
 
-    fn access_denied(description: impl Into<String>) -> Self {
+    pub(crate) fn access_denied(description: impl Into<String>) -> Self {
         Self::local("AccessDenied", description)
     }
 
@@ -159,6 +189,19 @@ pub struct Shared {
     connection: OnceLock<Connection>,
 }
 
+/// One line per replay. The app id is in it only in debugging mode: the id of
+/// a host app is whatever its caller made it, and the journal is not a place
+/// to list what each app shared.
+fn log_replay(app_id: &str) {
+    if debug_enabled() {
+        eprintln!(
+            "xdg-desktop-portal-hyprnux-screencast: replaying the same gesture's choice of {app_id}"
+        );
+    } else {
+        eprintln!("xdg-desktop-portal-hyprnux-screencast: replaying the same gesture's choice");
+    }
+}
+
 fn wall_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -168,10 +211,10 @@ fn wall_seconds() -> u64 {
 
 impl Shared {
     pub fn new(store: Option<Store>, desktop: Lookup) -> Arc<Self> {
-        let remembered = store.as_ref().map(Store::load).unwrap_or_default();
+        let preferences = store.as_ref().map(Store::load).unwrap_or_default();
         Arc::new(Self {
             state: Mutex::new(State {
-                kept: Kept::from_remembered(remembered),
+                kept: Kept::from_preferences(preferences),
                 ..State::default()
             }),
             save_lock: Mutex::new(()),
@@ -194,15 +237,13 @@ impl Shared {
             return Ok(());
         };
         let _write = self.save_lock.lock().unwrap_or_else(|p| p.into_inner());
-        let entries = self.state().kept.remembered().to_vec();
+        let entries = self.state().kept.preferences().to_vec();
         store.save(&entries)
     }
 
     fn persist_logged(&self) {
         if let Err(e) = self.persist() {
-            eprintln!(
-                "xdg-desktop-portal-hyprnux-screencast: cannot write the remembered choices: {e}"
-            );
+            eprintln!("xdg-desktop-portal-hyprnux-screencast: cannot write the preferences: {e}");
         }
     }
 
@@ -239,14 +280,15 @@ impl Shared {
     // -- the decision --
 
     /// What to send the backend for a `SelectSources`: the options as they
-    /// are, or with the kept choice replayed in them. Notes what was decided
-    /// on the session, for the `Start` that follows.
+    /// are, or with the same gesture's choice replayed in them. Notes what
+    /// was decided on the session, for the `Start` that follows, and says how
+    /// the request is served.
     fn plan_select(
         &self,
         session_path: &str,
         app_id: &str,
         mut options: HashMap<String, OwnedValue>,
-    ) -> HashMap<String, OwnedValue> {
+    ) -> (HashMap<String, OwnedValue>, Origin) {
         let asked = wire::asked_from(&options);
         let persist_asked = wire::persist_mode_from(&options);
         let brings = options.contains_key("restore_data");
@@ -257,19 +299,17 @@ impl Shared {
         let origin = match verdict {
             Verdict::Ask(Why::AppBringsRestore) => Origin::AppRestore,
             Verdict::Ask(_) => Origin::Fresh,
-            Verdict::Replay { source, restore } => match wire::restore_to_value(&restore) {
+            Verdict::Replay { restore } => match wire::restore_to_value(&restore) {
                 Some(value) => {
-                    eprintln!(
-                        "xdg-desktop-portal-hyprnux-screencast: replaying the {source:?} choice of {app_id}"
-                    );
+                    log_replay(app_id);
                     options.insert("restore_data".to_string(), value);
                     options.insert("persist_mode".to_string(), OwnedValue::from(2u32));
-                    Origin::Replay(source)
+                    Origin::Replay
                 }
                 None => {
-                    // The kept data does not read back: forget it, ask.
+                    // The held data does not read back: forget it, ask.
                     eprintln!(
-                        "xdg-desktop-portal-hyprnux-screencast: unreadable kept choice of {app_id}, forgetting it"
+                        "xdg-desktop-portal-hyprnux-screencast: unreadable held choice, forgetting it"
                     );
                     if self.state().kept.revoke(app_id) {
                         self.persist_logged();
@@ -283,10 +323,13 @@ impl Shared {
             rec.persist_asked = persist_asked;
             rec.origin = origin;
         }
-        options
+        (options, origin)
     }
 
-    /// Learn from a `Start`'s end, and shape the answer the frontend gets.
+    /// Learn from a `Start`'s end, and shape the answer the frontend gets: it
+    /// never promises the app more persistence than the app asked for, so
+    /// restore data (or a higher mode) the app did not ask for is not handed
+    /// on.
     fn finish_start(
         &self,
         session_path: &str,
@@ -310,57 +353,105 @@ impl Shared {
         if changed {
             self.persist_logged();
         }
-        match result {
-            Ok((response, mut results)) if matches!(rec.origin, Origin::Replay(_)) => {
-                cap_persistence(&mut results, rec.persist_asked);
-                Ok((response, results))
-            }
-            other => other,
+        result.map(|(response, mut results)| {
+            cap_persistence(&mut results, rec.persist_asked);
+            (response, results)
+        })
+    }
+
+    // -- requests waiting for the user --
+
+    /// Note that the call at `handle` may be showing a picker for `app_id`.
+    /// A replayed request shows none: callers do not register it.
+    fn add_pending(&self, handle: &str, app_id: &str) -> Result<(), RelayError> {
+        let mut state = self.state();
+        if state.pending.len() >= MAX_PENDING {
+            return Err(RelayError::local("LimitsExceeded", "too many requests"));
         }
+        state.pending.insert(
+            handle.to_string(),
+            Pending {
+                app_id: app_id.to_string(),
+            },
+        );
+        Ok(())
+    }
+
+    fn remove_pending(&self, handle: &str) {
+        self.state().pending.remove(handle);
     }
 
     // -- the control interface --
 
-    pub fn pending_requests(&self) -> Vec<(String, String, String, bool)> {
-        let mut apps: Vec<String> = self
-            .state()
-            .pending
-            .values()
-            .map(|p| p.app_id.clone())
-            .collect();
+    /// The readable name and icon of an app: its desktop file's, else the id
+    /// itself and no icon.
+    fn describe(&self, app_id: &str) -> (String, String) {
+        let found = self.desktop.find(app_id).unwrap_or_default();
+        let name = if found.name.is_empty() {
+            app_id.to_string()
+        } else {
+            found.name
+        };
+        (name, found.icon)
+    }
+
+    pub fn pending_requests(&self) -> Vec<PendingRow> {
+        let state = self.state();
+        let mut apps: Vec<String> = state.pending.values().map(|p| p.app_id.clone()).collect();
         apps.sort();
-        apps.into_iter()
+        apps.dedup();
+        let rows: Vec<_> = apps
+            .into_iter()
             .map(|app_id| {
-                let entry = self.desktop.find(&app_id).unwrap_or_default();
-                let name = if entry.name.is_empty() {
-                    app_id.clone()
-                } else {
-                    entry.name
-                };
+                let preference = state.kept.preference(&app_id).cloned();
+                (app_id, preference)
+            })
+            .collect();
+        drop(state);
+        rows.into_iter()
+            .map(|(app_id, preference)| {
+                let (name, icon) = self.describe(&app_id);
                 let remember_allowed = is_trusted_app_id(&app_id);
-                (app_id, name, entry.icon, remember_allowed)
+                let (kind, output, class, target_name, saved_at) = match preference {
+                    Some(p) => (
+                        p.target.kind,
+                        p.target.output,
+                        p.target.class,
+                        p.target.name,
+                        i64::try_from(p.saved_at).unwrap_or(i64::MAX),
+                    ),
+                    None => (0, String::new(), String::new(), String::new(), 0),
+                };
+                (
+                    app_id,
+                    name,
+                    icon,
+                    remember_allowed,
+                    kind,
+                    output,
+                    class,
+                    target_name,
+                    saved_at,
+                )
             })
             .collect()
     }
 
-    pub fn remembered_apps(&self) -> Vec<(String, String, String, u32, String, i64)> {
-        let mut entries = self.state().kept.remembered().to_vec();
+    pub fn remembered_apps(&self) -> Vec<RememberedRow> {
+        let mut entries = self.state().kept.preferences().to_vec();
         entries.sort_by(|a, b| a.app_id.cmp(&b.app_id));
         entries
             .into_iter()
             .map(|e| {
-                let found = self.desktop.find(&e.app_id).unwrap_or_default();
-                let name = if found.name.is_empty() {
-                    e.app_id.clone()
-                } else {
-                    found.name
-                };
+                let (name, icon) = self.describe(&e.app_id);
                 (
                     e.app_id,
                     name,
-                    found.icon,
-                    e.grant.target_type,
-                    e.grant.target_name,
+                    icon,
+                    e.target.kind,
+                    e.target.output,
+                    e.target.class,
+                    e.target.name,
                     i64::try_from(e.saved_at).unwrap_or(i64::MAX),
                 )
             })
@@ -413,10 +504,12 @@ impl Shared {
     }
 }
 
-/// A replayed `Start` must not promise the app more than it asked: the
-/// replay raised `persist_mode` to 2 towards the backend, so the answer is
-/// brought back down to what the app asked, and without any persistence the
-/// restore data is not handed on at all.
+/// A `Start` answer must not promise the app more than it asked. The backend
+/// hands back restore data whenever the user ticked "remember" (xdph ignores
+/// the `persist_mode` it is sent), and a replay raises `persist_mode` to 2
+/// towards the backend: the answer is brought back down to what the app
+/// asked, and without any persistence asked the restore data is not handed
+/// on at all. The relay itself has read it from the raw answer by then.
 fn cap_persistence(results: &mut HashMap<String, OwnedValue>, asked_mode: u32) {
     if asked_mode == 0 {
         results.remove("restore_data");
@@ -430,7 +523,7 @@ fn cap_persistence(results: &mut HashMap<String, OwnedValue>, asked_mode: u32) {
     }
 }
 
-fn sender_of(header: &Header<'_>) -> Result<String, RelayError> {
+pub(crate) fn sender_of(header: &Header<'_>) -> Result<String, RelayError> {
     header
         .sender()
         .map(|s| s.to_string())
@@ -632,22 +725,36 @@ impl ScreenCastRelay {
                 "the app id differs from the session's",
             ));
         }
-        let options = self
+        let (options, origin) = self
             .shared
             .plan_select(session_handle.as_str(), app_id, options);
-        export_request(connection, handle.as_str(), &sender).await?;
-        let result = reply_of(
-            connection
-                .call_method(
-                    Some(UPSTREAM),
-                    OBJECT_PATH,
-                    Some(SCREENCAST_INTERFACE),
-                    "SelectSources",
-                    &(&handle, &session_handle, app_id, &options),
-                )
-                .await,
-        );
-        unexport_request(connection, handle.as_str()).await;
+        // A picker may show while the backend answers this call (xdph asks
+        // here, at `SelectSources`), unless the choice is replayed.
+        let waiting = origin != Origin::Replay;
+        if waiting {
+            self.shared.add_pending(handle.as_str(), app_id)?;
+        }
+        let result = match export_request(connection, handle.as_str(), &sender).await {
+            Err(e) => Err(e),
+            Ok(()) => {
+                let answer = reply_of(
+                    connection
+                        .call_method(
+                            Some(UPSTREAM),
+                            OBJECT_PATH,
+                            Some(SCREENCAST_INTERFACE),
+                            "SelectSources",
+                            &(&handle, &session_handle, app_id, &options),
+                        )
+                        .await,
+                );
+                unexport_request(connection, handle.as_str()).await;
+                answer
+            }
+        };
+        if waiting {
+            self.shared.remove_pending(handle.as_str());
+        }
         result
     }
 
@@ -671,17 +778,9 @@ impl ScreenCastRelay {
                 "the app id differs from the session's",
             ));
         }
-        {
-            let mut state = self.shared.state();
-            if state.pending.len() >= MAX_PENDING {
-                return Err(RelayError::local("LimitsExceeded", "too many requests"));
-            }
-            state.pending.insert(
-                handle.as_str().to_string(),
-                Pending {
-                    app_id: app_id.to_string(),
-                },
-            );
+        let waiting = rec.origin != Origin::Replay;
+        if waiting {
+            self.shared.add_pending(handle.as_str(), app_id)?;
         }
         let result = match export_request(connection, handle.as_str(), &sender).await {
             Err(e) => Err(e),
@@ -701,7 +800,9 @@ impl ScreenCastRelay {
                 answer
             }
         };
-        self.shared.state().pending.remove(handle.as_str());
+        if waiting {
+            self.shared.remove_pending(handle.as_str());
+        }
         self.shared.finish_start(session_handle.as_str(), result)
     }
 }
@@ -817,6 +918,7 @@ pub fn upstream_owner(connection: &zbus::blocking::Connection) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decision::{Grant, Persist, Restore, Target, SOURCE_MONITOR, SOURCE_WINDOW};
 
     fn results_with(mode: Option<u32>, restore: bool) -> HashMap<String, OwnedValue> {
         let mut map = HashMap::new();
@@ -829,8 +931,124 @@ mod tests {
         map
     }
 
+    fn granted(kind: u32, output: &str, class: &str, persist: Persist) -> Outcome {
+        let name = if output.is_empty() { class } else { output };
+        Outcome::Granted(Some((
+            Grant {
+                asked: Asked {
+                    types: SOURCE_MONITOR | SOURCE_WINDOW,
+                    multiple: false,
+                },
+                target: Target {
+                    kind,
+                    output: output.to_string(),
+                    class: class.to_string(),
+                    name: name.to_string(),
+                },
+                restore: Restore {
+                    provider: "hyprland".to_string(),
+                    version: 3,
+                    data: vec![1, 2, 3],
+                },
+            },
+            persist,
+        )))
+    }
+
+    fn shared() -> Arc<Shared> {
+        Shared::new(None, Lookup::with_dirs(vec![]))
+    }
+
     #[test]
-    fn a_replay_never_promises_more_persistence_than_the_app_asked() {
+    fn a_pending_request_carries_the_preference_of_its_app() {
+        let shared = shared();
+        shared.add_pending("/r/1", "org.example.Rec").unwrap();
+        shared.add_pending("/r/2", "org.example.Other").unwrap();
+        shared.add_pending("/r/3", "").unwrap();
+        // Nothing kept yet: kind 0, empty texts, no date.
+        let rows = shared.pending_requests();
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            assert_eq!(
+                (row.4, row.5.as_str(), row.6.as_str(), row.8),
+                (0, "", "", 0)
+            );
+        }
+        // An id the relay never keeps anything for says so.
+        assert!(!rows.iter().find(|r| r.0.is_empty()).unwrap().3);
+        assert!(rows.iter().find(|r| r.0 == "org.example.Rec").unwrap().3);
+        // The user shares a window with "remember" on: the next request of
+        // that app, and only that app, shows the preference.
+        shared.state().kept.record(
+            "org.example.Rec",
+            Origin::Fresh,
+            granted(SOURCE_WINDOW, "", "firefox", Persist::Always),
+            Instant::now(),
+            1_700_000_000,
+        );
+        let rows = shared.pending_requests();
+        let rec = rows.iter().find(|r| r.0 == "org.example.Rec").unwrap();
+        assert_eq!(
+            (rec.4, rec.5.as_str(), rec.6.as_str(), rec.7.as_str(), rec.8),
+            (SOURCE_WINDOW, "", "firefox", "firefox", 1_700_000_000)
+        );
+        let other = rows.iter().find(|r| r.0 == "org.example.Other").unwrap();
+        assert_eq!(other.4, 0);
+        // Answered requests leave the list.
+        shared.remove_pending("/r/1");
+        shared.remove_pending("/r/2");
+        shared.remove_pending("/r/3");
+        assert!(shared.pending_requests().is_empty());
+    }
+
+    #[test]
+    fn the_list_of_pending_requests_is_bounded() {
+        let shared = shared();
+        for i in 0..MAX_PENDING {
+            shared.add_pending(&format!("/r/{i}"), "a.b").unwrap();
+        }
+        let error = shared.add_pending("/r/more", "a.b").unwrap_err();
+        assert_eq!(error.name, "org.freedesktop.DBus.Error.LimitsExceeded");
+        shared.remove_pending("/r/0");
+        assert!(shared.add_pending("/r/more", "a.b").is_ok());
+    }
+
+    #[test]
+    fn a_host_app_is_asked_again_outside_the_gesture_and_keeps_only_a_preference() {
+        let shared = shared();
+        let app = "org.example.Rec";
+        // The user picked a monitor and ticked "remember".
+        shared.state().kept.record(
+            app,
+            Origin::Fresh,
+            granted(SOURCE_MONITOR, "DP-2", "", Persist::Always),
+            Instant::now(),
+            10,
+        );
+        let rows = shared.remembered_apps();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].0.as_str(), rows[0].3, rows[0].4.as_str(), rows[0].7),
+            (app, SOURCE_MONITOR, "DP-2", 10)
+        );
+        // A request well after the window: the picker shows, nothing replays.
+        let later = Instant::now() + std::time::Duration::from_secs(60);
+        let asked = Asked {
+            types: SOURCE_MONITOR | SOURCE_WINDOW,
+            multiple: false,
+        };
+        assert_eq!(
+            shared.state().kept.decide(app, asked, false, later),
+            Verdict::Ask(Why::TooOld)
+        );
+        // Revoking forgets it.
+        assert!(shared.revoke(app).unwrap());
+        assert!(shared.remembered_apps().is_empty());
+        assert!(!shared.revoke(app).unwrap());
+    }
+
+    #[test]
+    fn a_start_answer_never_promises_more_persistence_than_the_app_asked() {
         // The app asked nothing: no persistence and no restore data at all.
         let mut r = results_with(Some(2), true);
         cap_persistence(&mut r, 0);

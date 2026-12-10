@@ -1,4 +1,5 @@
-//! The one file the relay writes: the choices a user asked to remember.
+//! The one file the relay writes: what a user picked last time with
+//! "remember" on, one preference per app.
 //!
 //! `$XDG_STATE_HOME/hyprnux/screencast-relay.json`, written 0600 in a folder
 //! created 0700, replaced atomically (a temporary file next to it, synced,
@@ -8,9 +9,10 @@
 //! of each field, size of the whole), and read tolerantly: anything unreadable
 //! means nothing is remembered, never an error for the caller.
 //!
-//! It holds, per app: the app id, the question the user answered (types,
-//! multiple), the type and readable name of the chosen target, the date, and
-//! the backend's opaque restore data. No image, no window content.
+//! It holds, per app: the app id, the type of the chosen target, its output
+//! name and window class, a readable name and the date. No restore data, no
+//! token, no image, no window content: nothing in it lets anyone obtain a
+//! capture, it only tells a picker what to preselect.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -21,15 +23,17 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde_json::{json, Map, Value};
 
 use crate::decision::{
-    bound, Asked, Grant, Remembered, Restore, MAX_APP_ID_LEN, MAX_PROVIDER_LEN, MAX_REMEMBERED,
-    MAX_RESTORE_DATA, MAX_TARGET_NAME_LEN,
+    bound, Preference, Target, MAX_APP_ID_LEN, MAX_PREFERENCES, MAX_TARGET_TEXT_LEN,
 };
 use crate::wire::clean_text;
 
 pub const FILE_NAME: &str = "screencast-relay.json";
-pub const FORMAT_VERSION: u64 = 1;
-/// A bigger file is not read: it is not ours. (64 entries of at most a few
-/// KiB each stay well under it.)
+/// Version 2: preferences only. (Version 1 held restore data and is never
+/// read: a file of that version means nothing is remembered, and the next
+/// write replaces it.)
+pub const FORMAT_VERSION: u64 = 2;
+/// A bigger file is not read: it is not ours. (64 entries of a few hundred
+/// bytes each stay well under it.)
 pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 
 #[derive(Clone, Debug)]
@@ -54,7 +58,7 @@ impl Store {
     /// What the file remembers. Nothing at all when it is absent, unreadable,
     /// too big, of another version, damaged, or not private to this user;
     /// the reason is logged except for plain absence.
-    pub fn load(&self) -> Vec<Remembered> {
+    pub fn load(&self) -> Vec<Preference> {
         match self.read() {
             Ok(Some(bytes)) => decode(&bytes),
             Ok(None) => Vec::new(),
@@ -94,7 +98,7 @@ impl Store {
     }
 
     /// Replace the file with `entries`: the whole file or nothing, 0600.
-    pub fn save(&self, entries: &[Remembered]) -> io::Result<()> {
+    pub fn save(&self, entries: &[Preference]) -> io::Result<()> {
         self.ensure_dir()?;
         let bytes = encode(entries);
         if bytes.len() as u64 > MAX_FILE_BYTES {
@@ -208,20 +212,17 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// The file's text for `entries`.
-pub fn encode(entries: &[Remembered]) -> Vec<u8> {
+pub fn encode(entries: &[Preference]) -> Vec<u8> {
     let list: Vec<Value> = entries
         .iter()
         .map(|e| {
             json!({
                 "app_id": e.app_id,
-                "asked_types": e.grant.asked.types,
-                "asked_multiple": e.grant.asked.multiple,
-                "target_type": e.grant.target_type,
-                "target_name": e.grant.target_name,
+                "target_type": e.target.kind,
+                "target_output": e.target.output,
+                "target_class": e.target.class,
+                "target_name": e.target.name,
                 "saved_at": e.saved_at,
-                "provider": e.grant.restore.provider,
-                "provider_version": e.grant.restore.version,
-                "data": hex(&e.grant.restore.data),
             })
         })
         .collect();
@@ -236,8 +237,8 @@ pub fn encode(entries: &[Remembered]) -> Vec<u8> {
 
 /// What `bytes` remembers: every entry that is well formed, bounded, at most
 /// one per app. Anything else is dropped, the whole file when it is not a
-/// version-1 document.
-pub fn decode(bytes: &[u8]) -> Vec<Remembered> {
+/// version-2 document.
+pub fn decode(bytes: &[u8]) -> Vec<Preference> {
     let Ok(Value::Object(root)) = serde_json::from_slice::<Value>(bytes) else {
         return Vec::new();
     };
@@ -249,65 +250,33 @@ pub fn decode(bytes: &[u8]) -> Vec<Remembered> {
     };
     bound(
         list.iter()
-            .take(MAX_REMEMBERED * 4)
+            .take(MAX_PREFERENCES * 4)
             .filter_map(entry_from_json)
             .collect(),
     )
 }
 
-fn entry_from_json(value: &Value) -> Option<Remembered> {
+fn entry_from_json(value: &Value) -> Option<Preference> {
     let entry: &Map<String, Value> = value.as_object()?;
-    let text = |key: &str, max: usize| -> Option<String> {
+    // Written clean; a hand-edited text is cleaned again, a long one dropped.
+    let text = |key: &str| -> Option<String> {
         let s = entry.get(key)?.as_str()?;
-        (s.len() <= max).then(|| s.to_string())
+        (s.len() <= MAX_TARGET_TEXT_LEN).then(|| clean_text(s, MAX_TARGET_TEXT_LEN))
     };
-    let number = |key: &str| entry.get(key)?.as_u64();
-    let small = |key: &str| u32::try_from(number(key)?).ok();
-    let target_name = text("target_name", MAX_TARGET_NAME_LEN)?;
-    Some(Remembered {
-        app_id: text("app_id", MAX_APP_ID_LEN)?,
-        grant: Grant {
-            asked: Asked {
-                types: small("asked_types")?,
-                multiple: entry.get("asked_multiple")?.as_bool()?,
-            },
-            target_type: small("target_type")?,
-            // Written clean; a hand-edited name is cleaned again.
-            target_name: clean_text(&target_name, MAX_TARGET_NAME_LEN),
-            restore: Restore {
-                provider: text("provider", MAX_PROVIDER_LEN)?,
-                version: small("provider_version")?,
-                data: unhex(entry.get("data")?.as_str()?, MAX_RESTORE_DATA)?,
-            },
-        },
-        saved_at: number("saved_at")?,
-    })
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    })
-}
-
-fn unhex(text: &str, max_bytes: usize) -> Option<Vec<u8>> {
-    let digits = text.as_bytes();
-    if digits.len() % 2 != 0 || digits.len() / 2 > max_bytes {
+    let app_id = entry.get("app_id")?.as_str()?;
+    if app_id.len() > MAX_APP_ID_LEN {
         return None;
     }
-    let value = |d: u8| -> Option<u8> {
-        match d {
-            b'0'..=b'9' => Some(d - b'0'),
-            b'a'..=b'f' => Some(d - b'a' + 10),
-            _ => None,
-        }
-    };
-    digits
-        .chunks(2)
-        .map(|pair| Some(value(pair[0])? << 4 | value(pair[1])?))
-        .collect()
+    Some(Preference {
+        app_id: app_id.to_string(),
+        target: Target {
+            kind: u32::try_from(entry.get("target_type")?.as_u64()?).ok()?,
+            output: text("target_output")?,
+            class: text("target_class")?,
+            name: text("target_name")?,
+        },
+        saved_at: entry.get("saved_at")?.as_u64()?,
+    })
 }
 
 #[cfg(test)]
@@ -317,24 +286,36 @@ mod tests {
     use hyprnux_appearance::testing::ScratchDir;
     use std::os::unix::fs::PermissionsExt;
 
-    fn entry(app: &str, saved_at: u64) -> Remembered {
-        Remembered {
+    fn entry(app: &str, saved_at: u64) -> Preference {
+        Preference {
             app_id: app.to_string(),
-            grant: Grant {
-                asked: Asked {
-                    types: SOURCE_MONITOR | SOURCE_WINDOW,
-                    multiple: false,
-                },
-                target_type: SOURCE_MONITOR,
-                target_name: "DP-2".to_string(),
-                restore: Restore {
-                    provider: "hyprland".to_string(),
-                    version: 3,
-                    data: vec![0, 1, 0xab, 0xff],
-                },
+            target: Target {
+                kind: SOURCE_MONITOR,
+                output: "DP-2".to_string(),
+                class: String::new(),
+                name: "DP-2".to_string(),
             },
             saved_at,
         }
+    }
+
+    fn window_entry(app: &str, saved_at: u64) -> Preference {
+        Preference {
+            app_id: app.to_string(),
+            target: Target {
+                kind: SOURCE_WINDOW,
+                output: String::new(),
+                class: "firefox".to_string(),
+                name: "firefox".to_string(),
+            },
+            saved_at,
+        }
+    }
+
+    /// An entry of the file, as a JSON value, for the tolerant-reading tests.
+    fn json_entry(app: &str) -> Value {
+        json!({"app_id": app, "target_type": 1, "target_output": "DP-2",
+               "target_class": "", "target_name": "DP-2", "saved_at": 1})
     }
 
     fn mode(path: &Path) -> u32 {
@@ -358,7 +339,58 @@ mod tests {
 
     #[test]
     fn the_format_is_stable() {
-        // A version-1 file as written today must keep reading.
+        // A version-2 file as written today must keep reading.
+        let text = r#"{
+          "version": 2,
+          "entries": [{
+            "app_id": "org.example.Recorder",
+            "target_type": 1,
+            "target_output": "DP-2",
+            "target_class": "",
+            "target_name": "DP-2",
+            "saved_at": 1765324800
+          }]
+        }"#;
+        assert_eq!(
+            decode(text.as_bytes()),
+            vec![entry("org.example.Recorder", 1_765_324_800)]
+        );
+    }
+
+    #[test]
+    fn encode_then_decode_is_the_identity_and_is_pretty_json() {
+        let entries = vec![entry("b.b", 5), window_entry("a.a", 9)];
+        let bytes = encode(&entries);
+        assert!(bytes.ends_with(b"\n"));
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["version"], 2);
+        let mut back = decode(&bytes);
+        back.sort_by_key(|e| e.saved_at);
+        assert_eq!(back, vec![entry("b.b", 5), window_entry("a.a", 9)]);
+        // Nothing but a preference is in there: no restore data, no token,
+        // no image data.
+        let keys: std::collections::BTreeSet<_> = json["entries"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        let expected: std::collections::BTreeSet<_> = [
+            "app_id",
+            "target_type",
+            "target_output",
+            "target_class",
+            "target_name",
+            "saved_at",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(keys, expected);
+    }
+
+    #[test]
+    fn a_version_1_file_with_restore_data_is_not_read() {
         let text = r#"{
           "version": 1,
           "entries": [{
@@ -373,57 +405,7 @@ mod tests {
             "data": "0001abff"
           }]
         }"#;
-        assert_eq!(
-            decode(text.as_bytes()),
-            vec![entry("org.example.Recorder", 1_765_324_800)]
-        );
-    }
-
-    #[test]
-    fn encode_then_decode_is_the_identity_and_is_pretty_json() {
-        let entries = vec![entry("b.b", 5), entry("a.a", 9)];
-        let bytes = encode(&entries);
-        assert!(bytes.ends_with(b"\n"));
-        let json: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(json["version"], 1);
-        let mut back = decode(&bytes);
-        back.sort_by_key(|e| e.saved_at);
-        assert_eq!(back, vec![entry("b.b", 5), entry("a.a", 9)]);
-        // Nothing but what the brief lists is in there: no image data.
-        let keys: std::collections::BTreeSet<_> = json["entries"][0]
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect();
-        let expected: std::collections::BTreeSet<_> = [
-            "app_id",
-            "asked_types",
-            "asked_multiple",
-            "target_type",
-            "target_name",
-            "saved_at",
-            "provider",
-            "provider_version",
-            "data",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        assert_eq!(keys, expected);
-    }
-
-    #[test]
-    fn hex_round_trips_and_refuses_junk() {
-        assert_eq!(
-            unhex(&hex(&[0, 15, 16, 255]), 8),
-            Some(vec![0, 15, 16, 255])
-        );
-        assert_eq!(unhex("", 8), Some(vec![]));
-        for bad in ["a", "zz", "0G", "AB", "0x", "00 0"] {
-            assert_eq!(unhex(bad, 8), None, "{bad:?}");
-        }
-        assert_eq!(unhex("00000000", 3), None);
+        assert!(decode(text.as_bytes()).is_empty());
     }
 
     // -- tolerant reading --
@@ -436,10 +418,10 @@ mod tests {
             b"{",
             b"[]",
             b"null",
-            b"{\"version\":2,\"entries\":[]}",
-            b"{\"version\":\"1\",\"entries\":[]}",
-            b"{\"version\":1}",
-            b"{\"version\":1,\"entries\":{}}",
+            b"{\"version\":3,\"entries\":[]}",
+            b"{\"version\":\"2\",\"entries\":[]}",
+            b"{\"version\":2}",
+            b"{\"version\":2,\"entries\":{}}",
             b"\xff\xfe\x00garbage",
         ] {
             assert!(decode(bytes).is_empty(), "{bytes:?}");
@@ -448,26 +430,23 @@ mod tests {
 
     #[test]
     fn bad_entries_are_dropped_and_good_ones_kept() {
-        let good = |app: &str| {
-            json!({"app_id": app, "asked_types": 1, "asked_multiple": false,
-                   "target_type": 1, "target_name": "x", "saved_at": 1,
-                   "provider": "p", "provider_version": 1, "data": "00"})
+        let with = |app: &str, key: &str, value: Value| {
+            let mut entry = json_entry(app);
+            entry[key] = value;
+            entry
         };
-        let mut wrong_type = good("w.t");
-        wrong_type["asked_types"] = json!("1");
-        let mut no_provider = good("n.p");
-        no_provider.as_object_mut().unwrap().remove("provider");
-        let mut bad_hex = good("b.h");
-        bad_hex["data"] = json!("zz");
-        let mut bad_target = good("b.t");
-        bad_target["target_type"] = json!(3);
-        let mut outside = good("o.s");
-        outside["asked_types"] = json!(2);
-        let mut huge_version = good("h.v");
-        huge_version["provider_version"] = json!(u64::MAX);
-        let doc = json!({"version": 1, "entries": [
-            good("ok.one"), 3, "x", null, wrong_type, no_provider, bad_hex,
-            bad_target, outside, huge_version, good("../evil"), good(""), good("ok.two")]});
+        let mut no_date = json_entry("n.d");
+        no_date.as_object_mut().unwrap().remove("saved_at");
+        let doc = json!({"version": 2, "entries": [
+            json_entry("ok.one"), 3, "x", null,
+            with("w.t", "target_type", json!("1")),
+            with("b.t", "target_type", json!(3)),
+            with("h.t", "target_type", json!(u64::MAX)),
+            with("n.o", "target_output", json!(7)),
+            no_date,
+            // Nothing a picker could find again.
+            with("n.i", "target_output", json!("")),
+            json_entry("../evil"), json_entry(""), json_entry("ok.two")]});
         let mut apps: Vec<String> = decode(doc.to_string().as_bytes())
             .into_iter()
             .map(|e| e.app_id)
@@ -477,47 +456,43 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_edited_name_is_cleaned_and_a_long_one_dropped() {
+    fn a_hand_edited_text_is_cleaned_and_a_long_one_dropped() {
         let doc = |name: &str| {
-            json!({"version": 1, "entries": [{
-                "app_id": "a.b", "asked_types": 1, "asked_multiple": false,
-                "target_type": 1, "target_name": name, "saved_at": 1,
-                "provider": "p", "provider_version": 1, "data": "00"}]})
-            .to_string()
+            let mut entry = json_entry("a.b");
+            entry["target_name"] = json!(name);
+            json!({"version": 2, "entries": [entry]}).to_string()
         };
-        assert_eq!(
-            decode(doc("DP\u{7}-1").as_bytes())[0].grant.target_name,
-            "DP-1"
-        );
-        assert!(decode(doc(&"n".repeat(MAX_TARGET_NAME_LEN + 1)).as_bytes()).is_empty());
+        assert_eq!(decode(doc("DP\u{7}-1").as_bytes())[0].target.name, "DP-1");
+        assert!(decode(doc(&"n".repeat(MAX_TARGET_TEXT_LEN + 1)).as_bytes()).is_empty());
     }
 
     #[test]
     fn the_entry_count_is_bounded_on_read() {
-        let entries: Vec<Value> = (0..(MAX_REMEMBERED * 3))
+        let entries: Vec<Value> = (0..(MAX_PREFERENCES * 3))
             .map(|i| {
-                json!({"app_id": format!("app.n{i}"), "asked_types": 1,
-                       "asked_multiple": false, "target_type": 1,
-                       "target_name": "", "saved_at": i, "provider": "p",
-                       "provider_version": 1, "data": "00"})
+                let mut entry = json_entry(&format!("app.n{i}"));
+                entry["saved_at"] = json!(i);
+                entry
             })
             .collect();
         let read = decode(
-            json!({"version": 1, "entries": entries})
+            json!({"version": 2, "entries": entries})
                 .to_string()
                 .as_bytes(),
         );
-        assert!(read.len() <= MAX_REMEMBERED);
+        assert!(read.len() <= MAX_PREFERENCES);
         assert!(!read.is_empty());
     }
 
     #[test]
-    fn a_payload_over_the_bound_is_dropped_on_read() {
-        let doc = json!({"version": 1, "entries": [{
-            "app_id": "a.b", "asked_types": 1, "asked_multiple": false,
-            "target_type": 1, "target_name": "", "saved_at": 1, "provider": "p",
-            "provider_version": 1, "data": "00".repeat(MAX_RESTORE_DATA + 1)}]});
-        assert!(decode(doc.to_string().as_bytes()).is_empty());
+    fn extra_keys_in_the_file_are_not_kept() {
+        // A hand-added restore payload (or anything else) is ignored: the
+        // entry reads back as a plain preference, nothing more.
+        let mut with_data = json_entry("a.b");
+        with_data["data"] = json!("0001abff");
+        with_data["provider"] = json!("hyprland");
+        let doc = json!({"version": 2, "entries": [with_data]});
+        assert_eq!(decode(doc.to_string().as_bytes()), vec![entry("a.b", 1)]);
     }
 
     // -- the file on disk --
@@ -657,7 +632,7 @@ mod tests {
         let (_scratch, store) = existing("store-too-many");
         store.save(&[entry("a.a", 1)]).unwrap();
         let mut huge = entry("big.one", 2);
-        huge.grant.target_name = "n".repeat(MAX_FILE_BYTES as usize);
+        huge.target.name = "n".repeat(MAX_FILE_BYTES as usize);
         assert!(store.save(&[huge]).is_err());
         assert_eq!(store.load(), vec![entry("a.a", 1)]);
     }

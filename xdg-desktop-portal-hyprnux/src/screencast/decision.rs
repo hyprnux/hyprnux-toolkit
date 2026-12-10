@@ -2,18 +2,22 @@
 //! no D-Bus, no file, no clock of its own (the caller passes `now`).
 //!
 //! Two memories, both keyed by the app id the portal frontend gives the
-//! backend:
+//! backend. The app id of a host app comes from the caller's systemd unit
+//! name and anyone can pick one, so it is never enough to skip the picker for
+//! good: only the first memory may skip it, and only for a few seconds.
 //!
-//! - the same gesture: the choice a user made a moment ago, kept in memory
-//!   for [`GESTURE_WINDOW`] only. A browser opens two or three sessions for
-//!   one share; the later ones are the same gesture and need no picker.
-//! - the remembered choice: the backend handed back restore data with
-//!   `persist_mode` 2, which only happens when the user ticked "remember".
-//!   It is kept until revoked (the caller writes it to a file).
+//! - the same gesture: the choice a user made a moment ago, with the restore
+//!   data the backend handed back, kept in memory for [`GESTURE_WINDOW`] only.
+//!   A browser opens two or three sessions for one share; the later ones are
+//!   the same gesture and need no picker. Never written to a file.
+//! - the preference: what the user picked last time with "remember" on (the
+//!   kind of source, the output name or window class, a readable name, the
+//!   date). It never holds restore data and is never replayed: it is handed to
+//!   the picker, which shows anyway and may preselect it. Written to a file.
 //!
-//! Nothing here is ever kept or replayed for an empty or malformed app id,
-//! for another source type than the one that was granted, or for a request
-//! with other `types` or `multiple` than the one the user answered.
+//! Nothing here is ever kept or replayed for an empty or malformed app id, for
+//! another source type than the one that was granted, or for a request with
+//! other `types` or `multiple` than the one the user answered.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -30,15 +34,16 @@ const KNOWN_TYPES: u32 = SOURCE_MONITOR | SOURCE_WINDOW | SOURCE_VIRTUAL;
 pub const GESTURE_WINDOW: Duration = Duration::from_secs(5);
 /// Most gestures kept in memory at once (the oldest goes first).
 pub const MAX_GESTURES: usize = 32;
-/// Most remembered apps (the oldest choice goes first).
-pub const MAX_REMEMBERED: usize = 64;
+/// Most apps a preference is kept for (the oldest goes first).
+pub const MAX_PREFERENCES: usize = 64;
 /// Longest app id taken in (a desktop file id is far shorter).
 pub const MAX_APP_ID_LEN: usize = 255;
-/// Largest opaque restore payload kept, in bytes.
+/// Largest opaque restore payload held in memory for a gesture, in bytes.
 pub const MAX_RESTORE_DATA: usize = 1024;
-/// Longest provider name or readable target name kept.
+/// Longest provider name taken in.
 pub const MAX_PROVIDER_LEN: usize = 64;
-pub const MAX_TARGET_NAME_LEN: usize = 128;
+/// Longest output name, window class or readable name kept.
+pub const MAX_TARGET_TEXT_LEN: usize = 128;
 
 /// An app id the relay may key a memory on: not empty, plain desktop-file-id
 /// characters only. (The id comes from the systemd unit of the caller; the
@@ -102,8 +107,9 @@ impl Asked {
 }
 
 /// The backend's opaque restore data, `(suv)` on the bus: its name, the
-/// version of its private format and the serialized private payload. The
-/// relay never reads inside it.
+/// version of its private format and the serialized private payload. Held in
+/// memory for a gesture, never written down and never handed to a client of
+/// the control interface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restore {
     pub provider: String,
@@ -111,15 +117,41 @@ pub struct Restore {
     pub data: Vec<u8>,
 }
 
+/// The one source a choice picked, and what a picker needs to preselect it
+/// again. Facts a user could read on screen, nothing that grants access.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Target {
+    /// One of the three source types, exactly one bit.
+    pub kind: u32,
+    /// The output (monitor) name, empty when the backend gave none.
+    pub output: String,
+    /// The window class, empty when the backend gave none.
+    pub class: String,
+    /// Readable, best effort, may be empty.
+    pub name: String,
+}
+
+impl Target {
+    /// Whether this can be kept: one known type and bounded plain text.
+    fn is_sane(&self) -> bool {
+        is_one_known_type(self.kind)
+            && [&self.output, &self.class, &self.name]
+                .iter()
+                .all(|t| t.len() <= MAX_TARGET_TEXT_LEN && !t.chars().any(char::is_control))
+    }
+
+    /// Whether a picker could find it again: an output or a window class.
+    pub fn identifies(&self) -> bool {
+        !self.output.is_empty() || !self.class.is_empty()
+    }
+}
+
 /// What a user's choice granted: the question that was answered, the one
 /// source it picked, and what the backend gave to get it again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
     pub asked: Asked,
-    /// One of the three source types, exactly one bit.
-    pub target_type: u32,
-    /// Readable, best effort, may be empty.
-    pub target_name: String,
+    pub target: Target,
     pub restore: Restore,
 }
 
@@ -130,16 +162,17 @@ impl Grant {
     pub fn covers(&self, asked: Asked) -> bool {
         asked.is_valid()
             && asked == self.asked
-            && is_one_known_type(self.target_type)
-            && asked.types & self.target_type != 0
+            && is_one_known_type(self.target.kind)
+            && asked.types & self.target.kind != 0
     }
 }
 
-/// A choice the user asked to keep (the file's entry).
+/// What the user picked last time with "remember" on, for one app (the
+/// file's entry). A hint for the picker, never a permission.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Remembered {
+pub struct Preference {
     pub app_id: String,
-    pub grant: Grant,
+    pub target: Target,
     /// Unix seconds, for display and for evicting the oldest.
     pub saved_at: u64,
 }
@@ -148,12 +181,6 @@ pub struct Remembered {
 struct Gesture {
     grant: Grant,
     at: Instant,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    SameGesture,
-    Remembered,
 }
 
 /// Why the picker is left to show (or the backend to decide).
@@ -171,7 +198,10 @@ pub enum Why {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
     Ask(Why),
-    Replay { source: Source, restore: Restore },
+    /// The same gesture: give the backend this restore data, no picker.
+    Replay {
+        restore: Restore,
+    },
 }
 
 /// How a `SelectSources` was served, which says what its `Start` may teach.
@@ -182,15 +212,15 @@ pub enum Origin {
     /// The app brought restore data. Its consent is the portal's: nothing is
     /// learned from it.
     AppRestore,
-    /// The relay replayed a kept choice.
-    Replay(Source),
+    /// The relay replayed the same gesture's choice.
+    Replay,
 }
 
 /// How long the backend says a choice lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Persist {
     Never,
-    /// Transient: usable for the same gesture, never written down.
+    /// Transient: usable for the same gesture, no "remember".
     Session,
     /// `persist_mode` 2: the user asked to remember.
     Always,
@@ -212,7 +242,9 @@ impl Persist {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// The user (or the replay) got a source. `Some` when it left something
-    /// usable: one stream of a known type with restore data.
+    /// usable: one stream of a known type with restore data. `None` when the
+    /// backend gave no restore data, which is how it says the user did not
+    /// ask to remember.
     Granted(Option<(Grant, Persist)>),
     /// The user said no: never memorized.
     Cancelled,
@@ -225,40 +257,37 @@ pub enum Outcome {
 #[derive(Debug, Default)]
 pub struct Kept {
     gestures: HashMap<String, Gesture>,
-    remembered: Vec<Remembered>,
+    preferences: Vec<Preference>,
 }
 
-/// `entries` made safe to keep: trusted app ids, one entry per app (the
-/// newest), granted types sane, at most [`MAX_REMEMBERED`] (the newest).
-pub fn bound(mut entries: Vec<Remembered>) -> Vec<Remembered> {
-    entries.retain(|e| {
-        is_trusted_app_id(&e.app_id)
-            && e.grant.asked.is_valid()
-            && is_one_known_type(e.grant.target_type)
-            && e.grant.asked.types & e.grant.target_type != 0
-            && !e.grant.restore.provider.is_empty()
-            && e.grant.restore.provider.len() <= MAX_PROVIDER_LEN
-            && e.grant.restore.data.len() <= MAX_RESTORE_DATA
-            && e.grant.target_name.len() <= MAX_TARGET_NAME_LEN
-    });
+/// `entries` made safe to keep: trusted app ids, a sane target a picker could
+/// find again, one entry per app (the newest), at most [`MAX_PREFERENCES`]
+/// (the newest).
+pub fn bound(mut entries: Vec<Preference>) -> Vec<Preference> {
+    entries.retain(|e| is_trusted_app_id(&e.app_id) && e.target.is_sane() && e.target.identifies());
     // Newest first, so a duplicate app keeps its latest choice.
     entries.sort_by(|a, b| b.saved_at.cmp(&a.saved_at).then(a.app_id.cmp(&b.app_id)));
     let mut seen = std::collections::HashSet::new();
     entries.retain(|e| seen.insert(e.app_id.clone()));
-    entries.truncate(MAX_REMEMBERED);
+    entries.truncate(MAX_PREFERENCES);
     entries
 }
 
 impl Kept {
-    pub fn from_remembered(entries: Vec<Remembered>) -> Self {
+    pub fn from_preferences(entries: Vec<Preference>) -> Self {
         Self {
             gestures: HashMap::new(),
-            remembered: bound(entries),
+            preferences: bound(entries),
         }
     }
 
-    pub fn remembered(&self) -> &[Remembered] {
-        &self.remembered
+    pub fn preferences(&self) -> &[Preference] {
+        &self.preferences
+    }
+
+    /// What `app_id` picked last time with "remember" on, for the picker.
+    pub fn preference(&self, app_id: &str) -> Option<&Preference> {
+        self.preferences.iter().find(|e| e.app_id == app_id)
     }
 
     /// What to do with a `SelectSources` from `app_id` asking `asked`.
@@ -283,34 +312,26 @@ impl Kept {
         if !asked.is_valid() {
             return Verdict::Ask(Why::DifferentRequest);
         }
-        let mut why = Why::NothingKept;
-        if let Some(gesture) = self.gestures.get(app_id) {
-            if now.saturating_duration_since(gesture.at) >= GESTURE_WINDOW {
-                why = Why::TooOld;
-            } else if !gesture.grant.covers(asked) {
-                why = Why::DifferentRequest;
-            } else {
-                return Verdict::Replay {
-                    source: Source::SameGesture,
-                    restore: gesture.grant.restore.clone(),
-                };
+        match self.gestures.get(app_id) {
+            None => Verdict::Ask(Why::NothingKept),
+            Some(gesture) if now.saturating_duration_since(gesture.at) >= GESTURE_WINDOW => {
+                Verdict::Ask(Why::TooOld)
             }
+            Some(gesture) if !gesture.grant.covers(asked) => Verdict::Ask(Why::DifferentRequest),
+            Some(gesture) => Verdict::Replay {
+                restore: gesture.grant.restore.clone(),
+            },
         }
-        if let Some(entry) = self.remembered.iter().find(|e| e.app_id == app_id) {
-            if entry.grant.covers(asked) {
-                return Verdict::Replay {
-                    source: Source::Remembered,
-                    restore: entry.grant.restore.clone(),
-                };
-            }
-            why = Why::DifferentRequest;
-        }
-        Verdict::Ask(why)
     }
 
     /// Learn from a `Start` of `app_id` that was served as `origin` and ended
-    /// in `outcome`. Returns whether the remembered list changed (the caller
+    /// in `outcome`. Returns whether the preferences changed (the caller
     /// writes the file then). `wall` is the clock in unix seconds.
+    ///
+    /// The "remember" answer is the backend's: restore data with
+    /// `persist_mode` 2 means the user ticked it, anything else means not.
+    /// Only a choice the user made (`Origin::Fresh`) writes or erases a
+    /// preference.
     pub fn record(
         &mut self,
         app_id: &str,
@@ -326,46 +347,45 @@ impl Kept {
         }
         match (origin, outcome) {
             (_, Outcome::NoAnswer) | (Origin::AppRestore, _) => false,
-            (Origin::Fresh, Outcome::Granted(Some((grant, persist)))) => match persist {
-                Persist::Never => false,
-                Persist::Session => {
-                    self.put_gesture(app_id, grant, now);
-                    false
-                }
-                Persist::Always => {
+            (Origin::Fresh, Outcome::Granted(Some((grant, persist)))) => {
+                if persist != Persist::Never {
                     self.put_gesture(app_id, grant.clone(), now);
-                    self.put_remembered(app_id, grant, wall);
-                    true
                 }
-            },
-            // A choice that left nothing usable, or a cancel: nothing kept.
-            (Origin::Fresh, _) => false,
-            (Origin::Replay(_), Outcome::Granted(Some((grant, _)))) => self.refresh(app_id, &grant),
-            (Origin::Replay(_), Outcome::Granted(None)) => false,
-            // The backend refused or the target is gone: forget it, so the
-            // next request meets the picker.
-            (Origin::Replay(_), Outcome::Cancelled | Outcome::Refused) => {
+                if persist == Persist::Always {
+                    self.put_preference(app_id, grant.target, wall)
+                } else {
+                    self.forget_preference(app_id)
+                }
+            }
+            // Granted with no restore data: the user did not ask to remember.
+            (Origin::Fresh, Outcome::Granted(None)) => self.forget_preference(app_id),
+            // A cancel or a refusal: nothing learned, nothing erased.
+            (Origin::Fresh, Outcome::Cancelled | Outcome::Refused) => false,
+            (Origin::Replay, Outcome::Granted(Some((grant, _)))) => {
+                self.refresh(app_id, &grant);
+                false
+            }
+            (Origin::Replay, Outcome::Granted(None)) => false,
+            // The backend refused or the target is gone: forget the gesture,
+            // so the next request meets the picker.
+            (Origin::Replay, Outcome::Cancelled | Outcome::Refused) => {
                 self.gestures.remove(app_id);
-                let before = self.remembered.len();
-                self.remembered.retain(|e| e.app_id != app_id);
-                self.remembered.len() != before
+                false
             }
         }
     }
 
-    /// Forget everything kept for `app_id`; true when a remembered entry went.
+    /// Forget everything kept for `app_id`; true when a preference went.
     pub fn revoke(&mut self, app_id: &str) -> bool {
         self.gestures.remove(app_id);
-        let before = self.remembered.len();
-        self.remembered.retain(|e| e.app_id != app_id);
-        self.remembered.len() != before
+        self.forget_preference(app_id)
     }
 
-    /// Forget everything; the number of remembered entries that went.
+    /// Forget everything; the number of preferences that went.
     pub fn revoke_all(&mut self) -> usize {
         self.gestures.clear();
-        let count = self.remembered.len();
-        self.remembered.clear();
+        let count = self.preferences.len();
+        self.preferences.clear();
         count
     }
 
@@ -384,36 +404,45 @@ impl Kept {
             .insert(app_id.to_string(), Gesture { grant, at: now });
     }
 
-    fn put_remembered(&mut self, app_id: &str, grant: Grant, wall: u64) {
-        self.remembered.retain(|e| e.app_id != app_id);
-        self.remembered.push(Remembered {
+    /// Keep `target` as the preference of `app_id`. True when the list
+    /// changed: a target the picker could not find again keeps nothing (and
+    /// drops the old preference, which no longer says what the user picked).
+    fn put_preference(&mut self, app_id: &str, target: Target, wall: u64) -> bool {
+        if !target.is_sane() || !target.identifies() {
+            return self.forget_preference(app_id);
+        }
+        if self
+            .preferences
+            .iter()
+            .any(|e| e.app_id == app_id && e.target == target)
+        {
+            return false;
+        }
+        self.preferences.retain(|e| e.app_id != app_id);
+        self.preferences.push(Preference {
             app_id: app_id.to_string(),
-            grant,
+            target,
             saved_at: wall,
         });
-        self.remembered = bound(std::mem::take(&mut self.remembered));
+        self.preferences = bound(std::mem::take(&mut self.preferences));
+        true
+    }
+
+    fn forget_preference(&mut self, app_id: &str) -> bool {
+        let before = self.preferences.len();
+        self.preferences.retain(|e| e.app_id != app_id);
+        self.preferences.len() != before
     }
 
     /// A replay's `Start` came back with fresh restore data (the backend
     /// rotates it): keep the new data under the same grant, and the same
-    /// dates. Only for the very same question and target.
-    fn refresh(&mut self, app_id: &str, grant: &Grant) -> bool {
+    /// window. Only for the very same question and target.
+    fn refresh(&mut self, app_id: &str, grant: &Grant) {
         if let Some(gesture) = self.gestures.get_mut(app_id) {
-            if gesture.grant.asked == grant.asked && gesture.grant.target_type == grant.target_type
+            if gesture.grant.asked == grant.asked && gesture.grant.target.kind == grant.target.kind
             {
                 gesture.grant.restore = grant.restore.clone();
             }
-        }
-        match self.remembered.iter_mut().find(|e| e.app_id == app_id) {
-            Some(entry)
-                if entry.grant.asked == grant.asked
-                    && entry.grant.target_type == grant.target_type
-                    && entry.grant.restore != grant.restore =>
-            {
-                entry.grant.restore = grant.restore.clone();
-                true
-            }
-            _ => false,
         }
     }
 }
@@ -436,17 +465,34 @@ mod tests {
         Asked { types, multiple }
     }
 
-    fn grant(asked: Asked, target_type: u32, tag: u8) -> Grant {
+    fn monitor_target(output: &str) -> Target {
+        Target {
+            kind: SOURCE_MONITOR,
+            output: output.to_string(),
+            class: String::new(),
+            name: output.to_string(),
+        }
+    }
+
+    fn window_target(class: &str) -> Target {
+        Target {
+            kind: SOURCE_WINDOW,
+            output: String::new(),
+            class: class.to_string(),
+            name: class.to_string(),
+        }
+    }
+
+    fn grant(asked: Asked, target: Target, tag: u8) -> Grant {
         Grant {
             asked,
-            target_type,
-            target_name: "DP-2".to_string(),
+            target,
             restore: restore(tag),
         }
     }
 
     fn monitor_grant() -> Grant {
-        grant(asked(SOURCE_MONITOR, false), SOURCE_MONITOR, 1)
+        grant(asked(SOURCE_MONITOR, false), monitor_target("DP-2"), 1)
     }
 
     fn at(base: Instant, secs: u64) -> Instant {
@@ -466,9 +512,9 @@ mod tests {
         kept
     }
 
-    fn replayed(verdict: &Verdict) -> Option<(Source, u8)> {
+    fn replayed(verdict: &Verdict) -> Option<u8> {
         match verdict {
-            Verdict::Replay { source, restore } => Some((*source, restore.data[0])),
+            Verdict::Replay { restore } => Some(restore.data[0]),
             Verdict::Ask(_) => None,
         }
     }
@@ -480,15 +526,14 @@ mod tests {
         let t0 = Instant::now();
         let kept = kept_after_choice(Persist::Session, t0);
         let ask = asked(SOURCE_MONITOR, false);
-        let early = kept.decide(APP, ask, false, at(t0, 1));
-        assert_eq!(replayed(&early), Some((Source::SameGesture, 1)));
+        assert_eq!(replayed(&kept.decide(APP, ask, false, at(t0, 1))), Some(1));
         let edge = kept.decide(
             APP,
             ask,
             false,
             t0 + GESTURE_WINDOW - Duration::from_millis(1),
         );
-        assert_eq!(replayed(&edge), Some((Source::SameGesture, 1)));
+        assert_eq!(replayed(&edge), Some(1));
         assert_eq!(
             kept.decide(APP, ask, false, t0 + GESTURE_WINDOW),
             Verdict::Ask(Why::TooOld)
@@ -500,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn a_transient_choice_is_never_written_down() {
+    fn a_transient_choice_writes_no_preference() {
         let t0 = Instant::now();
         let mut kept = Kept::default();
         let changed = kept.record(
@@ -511,36 +556,82 @@ mod tests {
             1000,
         );
         assert!(!changed);
-        assert!(kept.remembered().is_empty());
+        assert!(kept.preferences().is_empty());
     }
 
     #[test]
-    fn a_remembered_choice_replays_until_revoked() {
+    fn remember_on_keeps_a_preference_and_never_a_replay_after_the_window() {
         let t0 = Instant::now();
         let mut kept = kept_after_choice(Persist::Always, t0);
-        assert_eq!(kept.remembered().len(), 1);
-        assert_eq!(kept.remembered()[0].saved_at, 1000);
+        assert_eq!(kept.preferences().len(), 1);
+        let pref = kept.preference(APP).expect("a preference");
+        assert_eq!(pref.saved_at, 1000);
+        assert_eq!(pref.target, monitor_target("DP-2"));
         let ask = asked(SOURCE_MONITOR, false);
-        // Long after the gesture window: the remembered one answers.
-        let late = kept.decide(APP, ask, false, at(t0, 86_400));
-        assert_eq!(replayed(&late), Some((Source::Remembered, 1)));
-        assert!(kept.revoke(APP));
+        // Long after the gesture window: the picker shows, nothing replays.
         assert_eq!(
-            kept.decide(APP, ask, false, at(t0, 86_401)),
+            kept.decide(APP, ask, false, at(t0, 86_400)),
+            Verdict::Ask(Why::TooOld)
+        );
+        // After a restart the preference is still there, the gesture is not:
+        // still no replay.
+        let reloaded = Kept::from_preferences(kept.preferences().to_vec());
+        assert_eq!(
+            reloaded.decide(APP, ask, false, t0),
             Verdict::Ask(Why::NothingKept)
         );
+        assert!(reloaded.preference(APP).is_some());
+        assert!(kept.revoke(APP));
+        assert!(kept.preference(APP).is_none());
         assert!(!kept.revoke(APP));
     }
 
     #[test]
-    fn restart_keeps_only_what_was_remembered() {
+    fn remember_off_erases_the_preference() {
+        let t0 = Instant::now();
+        // Granted with a transient answer, with mode 0, or with no restore
+        // data at all: the user did not tick remember this time.
+        for outcome in [
+            Outcome::Granted(Some((monitor_grant(), Persist::Session))),
+            Outcome::Granted(Some((monitor_grant(), Persist::Never))),
+            Outcome::Granted(None),
+        ] {
+            let mut kept = kept_after_choice(Persist::Always, t0);
+            assert!(kept.preference(APP).is_some());
+            assert!(kept.record(APP, Origin::Fresh, outcome, at(t0, 100), 2000));
+            assert!(kept.preference(APP).is_none());
+        }
+        // Nothing to erase: no change reported.
+        let mut empty = Kept::default();
+        assert!(!empty.record(APP, Origin::Fresh, Outcome::Granted(None), t0, 1));
+    }
+
+    #[test]
+    fn never_persists_keeps_no_gesture_either() {
+        let t0 = Instant::now();
+        let kept = kept_after_choice(Persist::Never, t0);
+        assert_eq!(
+            kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 1)),
+            Verdict::Ask(Why::NothingKept)
+        );
+    }
+
+    #[test]
+    fn a_host_app_is_never_replayed_outside_the_gesture_window() {
+        // The core rule: an app id is forgeable, so a "remember" never skips
+        // the picker; only the five seconds after a choice do.
         let t0 = Instant::now();
         let kept = kept_after_choice(Persist::Always, t0);
-        let reloaded = Kept::from_remembered(kept.remembered().to_vec());
         let ask = asked(SOURCE_MONITOR, false);
-        // The gesture is gone with the process; the remembered choice stays.
-        let verdict = reloaded.decide(APP, ask, false, t0);
-        assert_eq!(replayed(&verdict), Some((Source::Remembered, 1)));
+        for secs in [5, 6, 60, 86_400] {
+            assert!(
+                replayed(&kept.decide(APP, ask, false, at(t0, secs))).is_none(),
+                "{secs}"
+            );
+        }
+        // Nor after a restart, even right away.
+        let reloaded = Kept::from_preferences(kept.preferences().to_vec());
+        assert!(replayed(&reloaded.decide(APP, ask, false, t0)).is_none());
     }
 
     #[test]
@@ -567,7 +658,7 @@ mod tests {
                 1,
             ));
         }
-        assert!(learner.remembered().is_empty());
+        assert!(learner.preferences().is_empty());
         assert_eq!(
             learner.decide(APP, ask, false, t0),
             Verdict::Ask(Why::NothingKept)
@@ -577,7 +668,7 @@ mod tests {
     #[test]
     fn other_types_or_multiple_are_asked_again() {
         let t0 = Instant::now();
-        let kept = kept_after_choice(Persist::Always, t0);
+        let kept = kept_after_choice(Persist::Session, t0);
         for other in [
             asked(SOURCE_WINDOW, false),
             asked(SOURCE_MONITOR | SOURCE_WINDOW, false),
@@ -603,26 +694,30 @@ mod tests {
         kept.record(
             APP,
             Origin::Fresh,
-            Outcome::Granted(Some((grant(wide, SOURCE_MONITOR, 7), Persist::Always))),
+            Outcome::Granted(Some((
+                grant(wide, monitor_target("DP-2"), 7),
+                Persist::Session,
+            ))),
             t0,
             5,
         );
+        assert_eq!(replayed(&kept.decide(APP, wide, false, at(t0, 1))), Some(7));
         assert_eq!(
-            replayed(&kept.decide(APP, wide, false, at(t0, 60))),
-            Some((Source::Remembered, 7))
-        );
-        assert_eq!(
-            kept.decide(APP, asked(SOURCE_WINDOW, false), false, at(t0, 60)),
+            kept.decide(APP, asked(SOURCE_WINDOW, false), false, at(t0, 1)),
             Verdict::Ask(Why::DifferentRequest)
         );
         // A grant that is not exactly one known type never covers anything.
-        for bad_target in [0, 3, 8, 7] {
-            let g = grant(wide, bad_target, 1);
-            assert!(!g.covers(wide), "{bad_target}");
+        for bad_kind in [0, 3, 8, 7] {
+            let mut target = monitor_target("DP-2");
+            target.kind = bad_kind;
+            let g = grant(wide, target, 1);
+            assert!(!g.covers(wide), "{bad_kind}");
         }
         // A target outside the question never covers it.
-        assert!(!grant(asked(SOURCE_WINDOW, false), SOURCE_MONITOR, 1)
-            .covers(asked(SOURCE_WINDOW, false)));
+        assert!(
+            !grant(asked(SOURCE_WINDOW, false), monitor_target("DP-2"), 1)
+                .covers(asked(SOURCE_WINDOW, false))
+        );
         // Malformed questions never match.
         for bad in [Asked::INVALID, asked(8, false), asked(15, false)] {
             assert!(!monitor_grant().covers(bad), "{bad:?}");
@@ -641,7 +736,7 @@ mod tests {
             kept.decide(APP, asked(SOURCE_MONITOR, false), true, at(t0, 1)),
             Verdict::Ask(Why::AppBringsRestore)
         );
-        // And nothing is learned from such a session.
+        // And nothing is learned from such a session, nor erased by it.
         let mut learner = Kept::default();
         assert!(!learner.record(
             APP,
@@ -650,70 +745,42 @@ mod tests {
             t0,
             1,
         ));
-        assert!(learner.remembered().is_empty());
+        assert!(learner.preferences().is_empty());
+        let mut kept = kept_after_choice(Persist::Always, t0);
+        assert!(!kept.record(APP, Origin::AppRestore, Outcome::Granted(None), t0, 2));
+        assert_eq!(kept.preferences().len(), 1);
     }
 
     #[test]
-    fn a_user_cancel_is_never_memorized() {
+    fn a_user_cancel_is_never_memorized_nor_erases() {
         let t0 = Instant::now();
         let mut kept = Kept::default();
         assert!(!kept.record(APP, Origin::Fresh, Outcome::Cancelled, t0, 1));
         assert!(!kept.record(APP, Origin::Fresh, Outcome::Refused, t0, 1));
-        assert!(!kept.record(APP, Origin::Fresh, Outcome::Granted(None), t0, 1));
         assert_eq!(
             kept.decide(APP, asked(SOURCE_MONITOR, false), false, t0),
             Verdict::Ask(Why::NothingKept)
         );
-        // A cancel does not erase an older remembered choice either.
+        // A cancel does not erase an older preference either.
         let mut kept = kept_after_choice(Persist::Always, t0);
         assert!(!kept.record(APP, Origin::Fresh, Outcome::Cancelled, at(t0, 100), 2));
-        assert_eq!(kept.remembered().len(), 1);
+        assert!(!kept.record(APP, Origin::Fresh, Outcome::Refused, at(t0, 100), 2));
+        assert_eq!(kept.preferences().len(), 1);
     }
 
     #[test]
-    fn a_choice_with_no_usable_data_leaves_nothing_to_replay() {
-        // The backend returned no restore data (the user did not ask to
-        // remember): the next session meets the picker.
-        let t0 = Instant::now();
-        let mut kept = Kept::default();
-        kept.record(APP, Origin::Fresh, Outcome::Granted(None), t0, 1);
-        assert_eq!(
-            kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 1)),
-            Verdict::Ask(Why::NothingKept)
-        );
-        // Mode 0 from the backend keeps nothing either.
-        let mut kept = Kept::default();
-        kept.record(
-            APP,
-            Origin::Fresh,
-            Outcome::Granted(Some((monitor_grant(), Persist::Never))),
-            t0,
-            1,
-        );
-        assert_eq!(
-            kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 1)),
-            Verdict::Ask(Why::NothingKept)
-        );
-    }
-
-    #[test]
-    fn a_refused_replay_erases_the_entries_so_the_picker_shows() {
+    fn a_refused_replay_erases_the_gesture_so_the_picker_shows() {
         let t0 = Instant::now();
         for refusal in [Outcome::Refused, Outcome::Cancelled] {
             let mut kept = kept_after_choice(Persist::Always, t0);
-            let changed = kept.record(
-                APP,
-                Origin::Replay(Source::SameGesture),
-                refusal,
-                at(t0, 1),
-                2,
-            );
-            assert!(changed, "the file must be rewritten");
-            assert!(kept.remembered().is_empty());
+            let changed = kept.record(APP, Origin::Replay, refusal, at(t0, 1), 2);
+            assert!(!changed, "a replay never touches the file");
             assert_eq!(
                 kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 2)),
                 Verdict::Ask(Why::NothingKept)
             );
+            // The preference is the user's own word: it stays.
+            assert_eq!(kept.preferences().len(), 1);
         }
     }
 
@@ -721,76 +788,65 @@ mod tests {
     fn no_answer_from_the_backend_changes_nothing() {
         let t0 = Instant::now();
         let mut kept = kept_after_choice(Persist::Always, t0);
-        for origin in [
-            Origin::Fresh,
-            Origin::Replay(Source::Remembered),
-            Origin::AppRestore,
-        ] {
+        for origin in [Origin::Fresh, Origin::Replay, Origin::AppRestore] {
             assert!(!kept.record(APP, origin, Outcome::NoAnswer, at(t0, 1), 2));
         }
-        assert_eq!(kept.remembered().len(), 1);
+        assert_eq!(kept.preferences().len(), 1);
         assert_eq!(
             replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 1))),
-            Some((Source::SameGesture, 1))
+            Some(1)
         );
     }
 
     #[test]
-    fn a_replay_neither_extends_the_window_nor_the_dates() {
+    fn a_replay_neither_extends_the_window_nor_touches_the_preference() {
         let t0 = Instant::now();
         let mut kept = kept_after_choice(Persist::Always, t0);
         // A replay at +4 s succeeds and brings rotated data.
-        let rotated = grant(asked(SOURCE_MONITOR, false), SOURCE_MONITOR, 9);
+        let rotated = grant(asked(SOURCE_MONITOR, false), monitor_target("DP-2"), 9);
         let changed = kept.record(
             APP,
-            Origin::Replay(Source::SameGesture),
+            Origin::Replay,
             Outcome::Granted(Some((rotated, Persist::Always))),
             at(t0, 4),
             2000,
         );
-        assert!(changed, "the remembered data rotated");
-        assert_eq!(kept.remembered()[0].saved_at, 1000);
-        assert_eq!(kept.remembered()[0].grant.restore.data[0], 9);
-        // The window still ends 5 s after the user's choice.
+        assert!(!changed, "the file is not written for a replay");
+        assert_eq!(kept.preference(APP).unwrap().saved_at, 1000);
+        // The window still ends 5 s after the user's choice, and the rotated
+        // data is the one replayed within it.
         assert_eq!(
             replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 4))),
-            Some((Source::SameGesture, 9))
+            Some(9)
         );
-        assert_eq!(
-            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 6))),
-            Some((Source::Remembered, 9))
+        assert!(
+            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 6))).is_none()
         );
-        // The same data again is no change.
-        let same = grant(asked(SOURCE_MONITOR, false), SOURCE_MONITOR, 9);
-        assert!(!kept.record(
-            APP,
-            Origin::Replay(Source::Remembered),
-            Outcome::Granted(Some((same, Persist::Always))),
-            at(t0, 7),
-            3,
-        ));
     }
 
     #[test]
     fn rotated_data_for_another_target_is_not_taken() {
         let t0 = Instant::now();
-        let mut kept = kept_after_choice(Persist::Always, t0);
-        let other = grant(asked(SOURCE_MONITOR, false), SOURCE_WINDOW, 9);
-        assert!(!kept.record(
+        let mut kept = kept_after_choice(Persist::Session, t0);
+        let other = grant(asked(SOURCE_MONITOR, false), window_target("firefox"), 9);
+        kept.record(
             APP,
-            Origin::Replay(Source::Remembered),
-            Outcome::Granted(Some((other, Persist::Always))),
+            Origin::Replay,
+            Outcome::Granted(Some((other, Persist::Session))),
             at(t0, 1),
             2,
-        ));
-        assert_eq!(kept.remembered()[0].grant.restore.data[0], 1);
+        );
+        assert_eq!(
+            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), false, at(t0, 2))),
+            Some(1)
+        );
     }
 
     #[test]
-    fn a_new_choice_replaces_the_remembered_one_of_the_same_app() {
+    fn a_new_choice_replaces_the_preference_of_the_same_app() {
         let t0 = Instant::now();
         let mut kept = kept_after_choice(Persist::Always, t0);
-        let newer = grant(asked(SOURCE_WINDOW, false), SOURCE_WINDOW, 5);
+        let newer = grant(asked(SOURCE_WINDOW, false), window_target("firefox"), 5);
         assert!(kept.record(
             APP,
             Origin::Fresh,
@@ -798,9 +854,43 @@ mod tests {
             at(t0, 100),
             2000,
         ));
-        assert_eq!(kept.remembered().len(), 1);
-        assert_eq!(kept.remembered()[0].grant.target_type, SOURCE_WINDOW);
-        assert_eq!(kept.remembered()[0].saved_at, 2000);
+        assert_eq!(kept.preferences().len(), 1);
+        let pref = kept.preference(APP).unwrap();
+        assert_eq!(pref.target.kind, SOURCE_WINDOW);
+        assert_eq!(pref.target.class, "firefox");
+        assert_eq!(pref.saved_at, 2000);
+        // The same target again is no change, so no file write.
+        let same = grant(asked(SOURCE_WINDOW, false), window_target("firefox"), 6);
+        assert!(!kept.record(
+            APP,
+            Origin::Fresh,
+            Outcome::Granted(Some((same, Persist::Always))),
+            at(t0, 200),
+            3000,
+        ));
+        assert_eq!(kept.preference(APP).unwrap().saved_at, 2000);
+    }
+
+    #[test]
+    fn a_target_the_picker_could_not_find_again_keeps_no_preference() {
+        let t0 = Instant::now();
+        let mut kept = kept_after_choice(Persist::Always, t0);
+        let nameless = grant(
+            asked(SOURCE_MONITOR, false),
+            Target {
+                kind: SOURCE_MONITOR,
+                ..Target::default()
+            },
+            3,
+        );
+        assert!(kept.record(
+            APP,
+            Origin::Fresh,
+            Outcome::Granted(Some((nameless, Persist::Always))),
+            at(t0, 1),
+            2,
+        ));
+        assert!(kept.preference(APP).is_none());
     }
 
     #[test]
@@ -811,6 +901,7 @@ mod tests {
             kept.decide("org.example.Other", asked(SOURCE_MONITOR, false), false, t0),
             Verdict::Ask(Why::NothingKept)
         );
+        assert!(kept.preference("org.example.Other").is_none());
     }
 
     #[test]
@@ -827,7 +918,7 @@ mod tests {
             );
         }
         assert_eq!(kept.revoke_all(), 3);
-        assert!(kept.remembered().is_empty());
+        assert!(kept.preferences().is_empty());
         assert_eq!(kept.revoke_all(), 0);
         assert_eq!(
             kept.decide("a.b", asked(SOURCE_MONITOR, false), false, t0),
@@ -838,10 +929,10 @@ mod tests {
     // -- bounds --
 
     #[test]
-    fn remembered_entries_are_bounded_and_the_oldest_goes_first() {
+    fn preferences_are_bounded_and_the_oldest_goes_first() {
         let t0 = Instant::now();
         let mut kept = Kept::default();
-        for i in 0..(MAX_REMEMBERED + 10) {
+        for i in 0..(MAX_PREFERENCES + 10) {
             kept.record(
                 &format!("app.n{i}"),
                 Origin::Fresh,
@@ -850,8 +941,8 @@ mod tests {
                 i as u64,
             );
         }
-        assert_eq!(kept.remembered().len(), MAX_REMEMBERED);
-        assert!(kept.remembered().iter().all(|e| e.saved_at >= 10));
+        assert_eq!(kept.preferences().len(), MAX_PREFERENCES);
+        assert!(kept.preferences().iter().all(|e| e.saved_at >= 10));
     }
 
     #[test]
@@ -877,25 +968,29 @@ mod tests {
 
     #[test]
     fn bound_drops_junk_dedupes_and_caps() {
-        let good = |app: &str, saved_at: u64| Remembered {
+        let good = |app: &str, saved_at: u64| Preference {
             app_id: app.to_string(),
-            grant: monitor_grant(),
+            target: monitor_target("DP-2"),
             saved_at,
         };
-        let mut oversized = good("big.one", 1);
-        oversized.grant.restore.data = vec![0; MAX_RESTORE_DATA + 1];
-        let mut bad_target = good("bad.target", 1);
-        bad_target.grant.target_type = 3;
-        let mut no_provider = good("no.provider", 1);
-        no_provider.grant.restore.provider.clear();
+        let mut bad_kind = good("bad.kind", 1);
+        bad_kind.target.kind = 3;
+        let mut unfindable = good("no.identity", 1);
+        unfindable.target.output.clear();
+        unfindable.target.name.clear();
+        let mut long_text = good("long.text", 1);
+        long_text.target.output = "x".repeat(MAX_TARGET_TEXT_LEN + 1);
+        let mut control = good("control.char", 1);
+        control.target.name = "a\u{7}b".to_string();
         let kept = bound(vec![
             good("a.b", 1),
             good("a.b", 5),
             good("", 1),
             good("../x", 1),
-            oversized,
-            bad_target,
-            no_provider,
+            bad_kind,
+            unfindable,
+            long_text,
+            control,
             good("c.d", 2),
         ]);
         let apps: Vec<_> = kept
