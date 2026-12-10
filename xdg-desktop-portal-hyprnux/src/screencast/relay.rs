@@ -49,8 +49,10 @@ use crate::wire;
 /// One row of `PendingRequests`: the app id, its readable name and icon,
 /// whether a preference may be kept for it, the preference it has (kind 0 and
 /// empty texts when none: kind, output, window class, readable name, date in
-/// unix seconds), and last the request's id, the relay's own opaque name for
-/// it, to give back to `Answer`.
+/// unix seconds), the request's id (the relay's own opaque name for it, to
+/// give back to `Answer`), the source types the app asked for (a mask of the
+/// portal's source types: 1 monitor, 2 window, 4 virtual; 0 when the request
+/// is malformed) and the phase the request is in ([`Phase::code`]).
 pub type PendingRow = (
     String,
     String,
@@ -62,6 +64,8 @@ pub type PendingRow = (
     String,
     i64,
     String,
+    u32,
+    u32,
 );
 /// One row of `RememberedApps`: app id, readable name, icon, kind, output,
 /// window class, readable target name, date in unix seconds.
@@ -200,6 +204,28 @@ impl SessionRec {
     }
 }
 
+/// Which call of a request in progress the relay is forwarding, so that a
+/// picker can tell the one that is waiting for the user's choice from the
+/// others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// `SelectSources`: where xdph shows its picker, so the request that is
+    /// waiting for the choice.
+    Choice,
+    /// `Start`: the choice is made, the backend is starting the capture.
+    Start,
+}
+
+impl Phase {
+    /// The number `PendingRequests` says: 0 for the choice, 1 for `Start`.
+    pub fn code(self) -> u32 {
+        match self {
+            Phase::Choice => 0,
+            Phase::Start => 1,
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Pending {
     app_id: String,
@@ -208,6 +234,9 @@ struct Pending {
     /// Counts the relay's requests from 1 over the life of the process; the
     /// request's id is made from it, never from the bus path of its handle.
     seq: u64,
+    /// The source types the app asked for (0 when the request was malformed).
+    types: u32,
+    phase: Phase,
 }
 
 impl Pending {
@@ -502,14 +531,37 @@ impl Shared {
 
     // -- requests waiting for the user --
 
-    /// Note that the call at `handle`, of the session at `session_path`, may
-    /// be showing a picker for `app_id`. A replayed request shows none:
-    /// callers do not register it.
+    /// Note that the `SelectSources` at `handle`, of the session at
+    /// `session_path`, may be showing a picker for `app_id`: the request is
+    /// waiting for the user's choice. A replayed request shows none: callers
+    /// do not register it.
     fn add_pending(
         &self,
         handle: &str,
         app_id: &str,
         session_path: &str,
+    ) -> Result<(), RelayError> {
+        self.register(handle, app_id, session_path, Phase::Choice)
+    }
+
+    /// Note that the `Start` at `handle`, of the session at `session_path`, is
+    /// in progress: the choice is made, so a picker must not take this
+    /// request for the one it answers.
+    fn add_pending_start(
+        &self,
+        handle: &str,
+        app_id: &str,
+        session_path: &str,
+    ) -> Result<(), RelayError> {
+        self.register(handle, app_id, session_path, Phase::Start)
+    }
+
+    fn register(
+        &self,
+        handle: &str,
+        app_id: &str,
+        session_path: &str,
+        phase: Phase,
     ) -> Result<(), RelayError> {
         let mut state = self.state();
         if state.pending.len() >= MAX_PENDING {
@@ -517,12 +569,21 @@ impl Shared {
         }
         state.requests += 1;
         let seq = state.requests;
+        // A question that is malformed (unknown types, or none) says 0, never
+        // a mask the picker would take for "anything".
+        let types = state
+            .sessions
+            .get(session_path)
+            .filter(|rec| rec.asked.is_valid())
+            .map_or(0, |rec| rec.asked.types);
         state.pending.insert(
             handle.to_string(),
             Pending {
                 app_id: app_id.to_string(),
                 session: session_path.to_string(),
                 seq,
+                types,
+                phase,
             },
         );
         Ok(())
@@ -586,12 +647,18 @@ impl Shared {
             .into_iter()
             .map(|p| {
                 let preference = state.kept.preference(&p.app_id).cloned();
-                (p.app_id.clone(), p.id(), preference)
+                (
+                    p.app_id.clone(),
+                    p.id(),
+                    p.types,
+                    p.phase.code(),
+                    preference,
+                )
             })
             .collect();
         drop(state);
         rows.into_iter()
-            .map(|(app_id, request, preference)| {
+            .map(|(app_id, request, types, phase, preference)| {
                 let (name, icon) = self.describe(&app_id);
                 let remember_allowed = is_trusted_app_id(&app_id);
                 let (kind, output, class, target_name, saved_at) = match preference {
@@ -615,6 +682,8 @@ impl Shared {
                     target_name,
                     saved_at,
                     request,
+                    types,
+                    phase,
                 )
             })
             .collect()
@@ -995,7 +1064,7 @@ impl ScreenCastRelay {
         if waiting {
             if let Err(e) =
                 self.shared
-                    .add_pending(handle.as_str(), app_id, session_handle.as_str())
+                    .add_pending_start(handle.as_str(), app_id, session_handle.as_str())
             {
                 // The call fails, and with it any answer given for it.
                 return self.shared.finish_start(session_handle.as_str(), Err(e));
@@ -1156,25 +1225,40 @@ pub fn drop_frontend(
     let connection = connection.clone();
     thread::spawn(move || {
         for handle in &dropped.requests {
-            let _ = connection.call_method(
+            let result = connection.call_method(
                 Some(UPSTREAM),
                 handle.as_str(),
                 Some("org.freedesktop.impl.portal.Request"),
                 "Close",
                 &(),
             );
+            note_close_failure("request", handle, &result);
         }
         for path in &dropped.sessions {
-            let _ = connection.call_method(
+            let result = connection.call_method(
                 Some(UPSTREAM),
                 path.as_str(),
                 Some(SESSION_INTERFACE),
                 "Close",
                 &(),
             );
+            note_close_failure("session", path, &result);
         }
     });
     true
+}
+
+/// A `Close` the backend did not take, for a request or a session of a
+/// frontend that went away: the relay has forgotten it either way and cannot
+/// do more, but a backend that goes on with a picker or a capture nobody can
+/// stop is worth a line when someone is debugging. Debugging mode only: the
+/// call is best effort and an absent backend is an ordinary case.
+fn note_close_failure(what: &str, path: &str, result: &zbus::Result<Message>) {
+    if let (true, Err(e)) = (debug_enabled(), result) {
+        eprintln!(
+            "xdg-desktop-portal-hyprnux-screencast: the backend did not take the Close of a {what} ({path}): {e}"
+        );
+    }
 }
 
 /// The unique name that currently owns the backend's well-known name.
@@ -1377,6 +1461,55 @@ mod tests {
             shared.remove_pending(&second);
         }
         assert_eq!(seen.len(), 6);
+    }
+
+    #[test]
+    fn a_pending_request_says_what_the_app_asked_and_whether_it_waits_for_the_choice() {
+        let shared = shared();
+        open(&shared, "/s/1", "org.example.Rec");
+        open(&shared, "/s/2", "org.example.Rec");
+        open(&shared, "/s/3", "org.example.Rec");
+        // Session 1 asks for a window or a monitor, session 2 for a window
+        // only; session 3 never asked anything valid.
+        for (path, types) in [
+            ("/s/1", SOURCE_MONITOR | SOURCE_WINDOW),
+            ("/s/2", SOURCE_WINDOW),
+        ] {
+            let mut options = HashMap::new();
+            options.insert("types".to_string(), OwnedValue::from(types));
+            shared.plan_select(path, "org.example.Rec", options);
+        }
+        shared
+            .add_pending("/r/1", "org.example.Rec", "/s/1")
+            .unwrap();
+        shared
+            .add_pending("/r/2", "org.example.Rec", "/s/2")
+            .unwrap();
+        // The `Start` of a session whose choice is made: not waiting for one.
+        shared
+            .add_pending_start("/r/3", "org.example.Rec", "/s/3")
+            .unwrap();
+        let rows = shared.pending_requests();
+        assert_eq!(
+            rows.iter().map(|r| (r.10, r.11)).collect::<Vec<_>>(),
+            vec![
+                (SOURCE_MONITOR | SOURCE_WINDOW, 0),
+                (SOURCE_WINDOW, 0),
+                (0, 1)
+            ]
+        );
+        // Numbers the pickers rely on.
+        assert_eq!((Phase::Choice.code(), Phase::Start.code()), (0, 1));
+        // A malformed question reads as no types at all, never as "any".
+        let mut options = HashMap::new();
+        options.insert("types".to_string(), OwnedValue::from(8u32));
+        shared.plan_select("/s/3", "org.example.Rec", options);
+        shared.remove_pending("/r/1");
+        shared
+            .add_pending("/r/4", "org.example.Rec", "/s/3")
+            .unwrap();
+        let rows = shared.pending_requests();
+        assert_eq!(rows.last().map(|r| (r.10, r.11)), Some((0, 0)));
     }
 
     #[test]

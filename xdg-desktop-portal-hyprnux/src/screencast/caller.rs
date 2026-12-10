@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use zbus::names::BusName;
 use zbus::Connection;
 
+use crate::exe_path::running_path;
 use crate::relay::RelayError;
 
 /// The programs that may call the control interface, as the kernel reports
@@ -31,56 +32,46 @@ pub const ALLOWED_EXES: &[&str] = &[
     "/usr/bin/quickshell",
     // The Settings app, installed by the `hyprnux-settings` package.
     "/usr/bin/hyprnux-settings",
-    // The launcher of our own screen-cast picker. Nothing installs it yet;
-    // this is where it will live.
+    // The launcher of our own screen-cast picker (`src/picker`), which xdph
+    // runs through a link named `hyprland-share-picker`: the kernel reports
+    // the target of the link. Nothing installs it yet; this is where it will
+    // live.
     "/usr/lib/hyprnux/hyprnux-screencast-picker",
 ];
 
-/// Debug builds only, for the tests: the path of one more program that may
-/// call. Release builds do not read it (the function below is compiled to
-/// `None`), so the closed list above is the whole list there.
+/// Debug builds only, for the tests: the paths of more programs that may call,
+/// separated by `:` (a test program and the launcher it runs, say). Release
+/// builds do not read it (the function below is compiled to an empty list), so
+/// the closed list above is the whole list there.
 #[cfg(debug_assertions)]
 pub const TEST_EXE_ENV: &str = "HYPRNUX_SCREENCAST_TEST_CALLER_EXE";
 
+/// The paths in the value of [`TEST_EXE_ENV`].
+#[cfg(any(debug_assertions, test))]
+fn split_extra_exes(raw: &std::ffi::OsStr) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    raw.as_bytes()
+        .split(|byte| *byte == b':')
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+        .collect()
+}
+
 #[cfg(debug_assertions)]
-fn extra_exe() -> Option<PathBuf> {
+fn extra_exes() -> Vec<PathBuf> {
     std::env::var_os(TEST_EXE_ENV)
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+        .map(|raw| split_extra_exes(&raw))
+        .unwrap_or_default()
 }
 
 #[cfg(not(debug_assertions))]
-fn extra_exe() -> Option<PathBuf> {
-    None
+fn extra_exes() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 fn own_uid() -> u32 {
     // SAFETY: geteuid has no preconditions and cannot fail.
     unsafe { libc::geteuid() }
-}
-
-/// What the kernel appends to `/proc/<pid>/exe` when the file a process runs
-/// has been replaced or removed since it started. A system update does that
-/// to every running program (the shell, the Settings app) until it restarts.
-const DELETED_SUFFIX: &str = " (deleted)";
-
-/// The path a program runs from: `exe` as the kernel reports it, with ONE
-/// " (deleted)" suffix (and its space) taken off when there is one. Only one:
-/// a path that still ends in the suffix afterwards is not on the list, and
-/// neither is one that has the suffix anywhere but at its end.
-///
-/// What this costs: a file really named "... (deleted)" in the same folder
-/// would pass for the program it is named after. Nothing of the kind can
-/// exist in `/usr/bin` or `/usr/lib/hyprnux` (only root writes there), which
-/// is why the suffix is accepted at all: without it the shell and the
-/// Settings app would be refused after every update until they restart. A
-/// process in a mount namespace of its own could fake the plain path just as
-/// well, so the suffix adds nothing to what such a process wins.
-fn running_path(exe: &Path) -> &Path {
-    match exe.to_str().and_then(|s| s.strip_suffix(DELETED_SUFFIX)) {
-        Some(path) => Path::new(path),
-        None => exe,
-    }
 }
 
 /// Whether a caller with this user id running this program is let in.
@@ -111,8 +102,13 @@ pub async fn check(connection: &Connection, sender: &str) -> Result<(), RelayErr
         return Err(denied());
     };
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|_| denied())?;
-    let extra = extra_exe();
-    if is_allowed(uid, own_uid(), &exe, extra.as_deref()) {
+    let extras = extra_exes();
+    let own = own_uid();
+    if is_allowed(uid, own, &exe, None)
+        || extras
+            .iter()
+            .any(|extra| is_allowed(uid, own, &exe, Some(extra)))
+    {
         Ok(())
     } else {
         if crate::relay::debug_enabled() {
@@ -212,20 +208,17 @@ mod tests {
     }
 
     #[test]
-    fn the_suffix_comes_off_once_and_only_at_the_end() {
-        for (exe, path) in [
-            ("/usr/bin/quickshell (deleted)", "/usr/bin/quickshell"),
-            (
-                "/usr/bin/quickshell (deleted) (deleted)",
-                "/usr/bin/quickshell (deleted)",
-            ),
-            ("/usr/bin/quickshell", "/usr/bin/quickshell"),
-            ("/a (deleted)/b", "/a (deleted)/b"),
-            ("(deleted)", "(deleted)"),
-            (" (deleted)", ""),
-        ] {
-            assert_eq!(running_path(Path::new(exe)), Path::new(path), "{exe:?}");
-        }
+    fn the_test_hook_names_programs_separated_by_colons() {
+        use std::ffi::OsStr;
+        let split = |raw: &str| split_extra_exes(OsStr::new(raw));
+        assert_eq!(
+            split("/a/test:/b/launcher"),
+            vec![PathBuf::from("/a/test"), PathBuf::from("/b/launcher")]
+        );
+        assert_eq!(split("/a/test"), vec![PathBuf::from("/a/test")]);
+        assert_eq!(split(":/a/test::"), vec![PathBuf::from("/a/test")]);
+        assert!(split("").is_empty());
+        assert!(split(":").is_empty());
     }
 
     #[test]

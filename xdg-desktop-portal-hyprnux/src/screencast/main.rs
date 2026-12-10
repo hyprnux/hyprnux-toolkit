@@ -9,12 +9,18 @@
 //! `docs/screencast-relay.md`.
 //!
 //! Nothing starts this by itself: the portal frontend only calls it once the
-//! backend routing (`portals.conf`) names it for the ScreenCast interface.
+//! backend routing (`portals.conf`) names it for the ScreenCast interface
+//! (`data/hyprnux-screencast.portal` is the file that makes the name
+//! available there).
 
 mod caller;
 mod control;
 mod decision;
 mod desktop;
+// Shared with the picker launcher: how a process's program is read.
+#[path = "../exe_path.rs"]
+mod exe_path;
+mod purge;
 mod relay;
 mod store;
 mod wire;
@@ -41,7 +47,8 @@ fn main() -> ExitCode {
 }
 
 fn run() -> anyhow::Result<()> {
-    let shared = Shared::new(Store::default_location(), Lookup::from_env());
+    let store = Store::default_location();
+    let shared = Shared::new(store.clone(), Lookup::from_env());
     let connection = zbus::blocking::connection::Builder::session()?
         .name(BUS_NAME)?
         .serve_at(OBJECT_PATH, ScreenCastRelay::new(shared.clone()))?
@@ -51,6 +58,9 @@ fn run() -> anyhow::Result<()> {
     exit_with_the_bus(&connection)?;
     forget_lost_frontend(&connection, shared.clone())?;
     forward_closed(&connection, shared)?;
+    // Once, at the first start, on a thread of its own: it never delays the
+    // portal, and a failure only means trying again at the next start.
+    purge::spawn(connection.clone(), store);
     // Everything happens on the bus connection's own threads.
     loop {
         thread::park();

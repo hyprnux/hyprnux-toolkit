@@ -51,17 +51,19 @@ async fn allow(header: &Header<'_>, connection: &Connection) -> Result<(), Relay
 
 #[interface(name = "org.freedesktop.impl.portal.desktop.hyprnux.ScreenCastRelay")]
 impl Control {
-    /// 2: `PendingRequests` rows end with the request's id, and `Answer`
-    /// exists (version 1 had neither).
+    /// 3: `PendingRequests` rows also say the source types the app asked for
+    /// and the phase of the request, after the request's id. (2: rows carry
+    /// the request's id and `Answer` exists; version 1 had neither.)
     #[zbus(property(emits_changed_signal = "const"), name = "version")]
     fn version(&self) -> u32 {
-        2
+        3
     }
 
     /// The requests that may be showing a picker right now, the oldest first:
     /// `(app_id, readable name, icon, remember_allowed, preference kind,
     /// preference output, preference window class, preference readable name,
-    /// preference date, request)`.
+    /// preference date, request, types, phase)`, signature
+    /// `a(sssbusssxsuu)`.
     ///
     /// The name and icon come from the app's desktop file when it has one
     /// (the name falls back to the app id, the icon to empty).
@@ -74,7 +76,12 @@ impl Control {
     /// the picker for it, and the app is not told anything about it.
     /// `request` is the relay's own opaque name for the request (never the
     /// path of its bus handle), unique over the life of the relay, to give to
-    /// `Answer`.
+    /// `Answer`. `types` is the mask of the portal's source types the app
+    /// asked for (1 monitor, 2 window, 4 virtual), 0 for a request that was
+    /// malformed. `phase` is 0 for a request that is waiting for the user's
+    /// choice (the backend's `SelectSources`, where xdph shows its picker) and
+    /// 1 for a `Start` in progress, which no picker is for: a picker takes the
+    /// oldest row of phase 0.
     async fn pending_requests(
         &self,
         #[zbus(header)] header: Header<'_>,

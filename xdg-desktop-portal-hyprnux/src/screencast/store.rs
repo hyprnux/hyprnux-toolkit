@@ -28,6 +28,9 @@ use crate::decision::{
 use crate::wire::clean_text;
 
 pub const FILE_NAME: &str = "screencast-relay.json";
+/// The small file that says the one-time purge of the stored restore tokens
+/// is done, next to the preferences.
+pub const PURGE_MARKER: &str = "screencast-tokens-purged";
 /// Version 2: preferences only. (Version 1 held restore data and is never
 /// read: a file of that version means nothing is remembered, and the next
 /// write replaces it.)
@@ -104,12 +107,46 @@ impl Store {
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Err(invalid("the entries do not fit the size bound"));
         }
+        self.replace(FILE_NAME, &bytes)
+    }
+
+    /// The marker that says the one-time purge of the stored restore tokens
+    /// is done (see [`crate::purge`]).
+    pub fn purge_marker(&self) -> PathBuf {
+        self.dir.join(PURGE_MARKER)
+    }
+
+    /// Whether the purge marker is there: a regular file of this user's, in a
+    /// folder that is ours, that no other user can reach. Anything else (a
+    /// link, a file others could have written, an unreadable folder) means the
+    /// purge is not known to be done.
+    pub fn purge_done(&self) -> bool {
+        let dir_ok = fs::symlink_metadata(&self.dir)
+            .map(|meta| check_dir(&meta).is_ok())
+            .unwrap_or(false);
+        dir_ok
+            && fs::symlink_metadata(self.purge_marker())
+                .map(|meta| check_file(&meta).is_ok())
+                .unwrap_or(false)
+    }
+
+    /// Write the purge marker: 0600, in the state folder (created 0700 when
+    /// missing), the whole file or nothing.
+    pub fn mark_purged(&self) -> io::Result<()> {
+        self.ensure_dir()?;
+        self.replace(PURGE_MARKER, b"done\n")
+    }
+
+    /// The file `name` of the folder, replaced with `bytes`: a temporary file
+    /// next to it, synced, then renamed over it.
+    fn replace(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let tmp = self.dir.join(format!(
-            ".{FILE_NAME}.{}.{}.tmp",
+            ".{name}.{}.{}.tmp",
             std::process::id(),
             NEXT_TMP.fetch_add(1, Ordering::Relaxed)
         ));
-        let result = write_private(&tmp, &bytes).and_then(|()| fs::rename(&tmp, self.path()));
+        let result =
+            write_private(&tmp, bytes).and_then(|()| fs::rename(&tmp, self.dir.join(name)));
         match result {
             Ok(()) => {
                 // Best effort: make the rename itself durable.
@@ -635,5 +672,55 @@ mod tests {
         huge.target.name = "n".repeat(MAX_FILE_BYTES as usize);
         assert!(store.save(&[huge]).is_err());
         assert_eq!(store.load(), vec![entry("a.a", 1)]);
+    }
+
+    #[test]
+    fn the_purge_marker_is_a_private_file_next_to_the_preferences() {
+        let (_scratch, store) = fresh("store-marker");
+        assert!(!store.purge_done(), "no folder, no marker");
+        store.mark_purged().unwrap();
+        assert!(store.purge_done());
+        assert_eq!(mode(&store.dir), 0o700);
+        assert_eq!(mode(&store.purge_marker()), 0o600);
+        // Writing it again is harmless, and it leaves no temporary file.
+        store.mark_purged().unwrap();
+        assert!(store.purge_done());
+        let mut names: Vec<String> = fs::read_dir(&store.dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec![PURGE_MARKER.to_string()]);
+        // It does not touch the preferences, nor they it.
+        store.save(&[entry("a.a", 1)]).unwrap();
+        assert!(store.purge_done());
+        assert_eq!(store.load(), vec![entry("a.a", 1)]);
+    }
+
+    #[test]
+    fn a_marker_that_is_not_ours_alone_does_not_count() {
+        let (scratch, store) = existing("store-marker-odd");
+        assert!(!store.purge_done(), "a folder without a marker");
+        // A marker others could have written is not trusted.
+        store.mark_purged().unwrap();
+        fs::set_permissions(store.purge_marker(), fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(!store.purge_done());
+        // Nor a link, whatever it points to, nor a folder of that name.
+        fs::remove_file(store.purge_marker()).unwrap();
+        let target = scratch.path().join("elsewhere");
+        fs::write(&target, b"done\n").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&target, store.purge_marker()).unwrap();
+        assert!(!store.purge_done());
+        fs::remove_file(store.purge_marker()).unwrap();
+        fs::create_dir(store.purge_marker()).unwrap();
+        assert!(!store.purge_done());
+        // A folder others can write in does not vouch for a marker in it.
+        fs::remove_dir(store.purge_marker()).unwrap();
+        store.mark_purged().unwrap();
+        assert!(store.purge_done());
+        fs::set_permissions(&store.dir, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(!store.purge_done());
+        assert!(store.mark_purged().is_err());
     }
 }
