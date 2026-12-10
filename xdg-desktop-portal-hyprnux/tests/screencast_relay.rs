@@ -54,7 +54,8 @@ type Reply = (u32, HashMap<String, OwnedValue>);
 /// A D-Bus error: its name and its message.
 type Failure = (String, String);
 /// A row of `PendingRequests`: app id, name, icon, remember allowed, then the
-/// preference (kind, output, window class, readable name, date).
+/// preference (kind, output, window class, readable name, date), then the
+/// relay's own id for the request.
 type PendingRow = (
     String,
     String,
@@ -65,6 +66,7 @@ type PendingRow = (
     String,
     String,
     i64,
+    String,
 );
 /// A row of `RememberedApps`: app id, name, icon, kind, output, window class,
 /// readable name, date.
@@ -867,6 +869,112 @@ impl Fixture {
             .deserialize()
             .unwrap()
     }
+
+    /// `Answer`: what the user chose for "remember" in the picker.
+    fn answer(&self, request: &str, remember: bool) -> Result<(), Failure> {
+        match self.frontend.call_method(
+            Some(RELAY),
+            PATH,
+            Some(CONTROL),
+            "Answer",
+            &(request, remember),
+        ) {
+            Ok(_) => Ok(()),
+            Err(zbus::Error::MethodError(name, description, _)) => {
+                Err((name.to_string(), description.unwrap_or_default()))
+            }
+            Err(other) => panic!("not a D-Bus error: {other}"),
+        }
+    }
+
+    // -- a picker of ours, as xdph runs it --
+
+    /// Session `n` of `app` is created and its `SelectSources` goes out with
+    /// the backend held where xdph shows its picker. Returns the waiting call
+    /// and the id of the request the relay lists for it: what a picker of
+    /// ours reads from `PendingRequests`.
+    fn select_held(
+        &self,
+        n: u32,
+        app: &str,
+        options: &[(&str, Value<'static>)],
+    ) -> (thread::JoinHandle<Result<(), zbus::Error>>, String) {
+        self.create(n, app).unwrap();
+        *self.held_select.lock().unwrap() = true;
+        let frontend = self.frontend.clone();
+        let app_id = app.to_string();
+        let options: HashMap<String, Value<'static>> = options
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect();
+        let selecting = thread::spawn(move || {
+            let handle = ObjectPath::try_from(request(n)).unwrap();
+            let session = ObjectPath::try_from(session(n)).unwrap();
+            frontend
+                .call_method(
+                    Some(RELAY),
+                    PATH,
+                    Some(SC),
+                    "SelectSources",
+                    &(&handle, &session, app_id.as_str(), &options),
+                )
+                .map(|_| ())
+        });
+        let row = self.wait_for("the picker's request", || {
+            self.pending().into_iter().find(|r| r.0 == app)
+        });
+        (selecting, row.9)
+    }
+
+    /// The picker is done: the backend goes on and the held call returns.
+    fn release_select(&self, selecting: thread::JoinHandle<Result<(), zbus::Error>>) {
+        *self.held_select.lock().unwrap() = false;
+        selecting.join().unwrap().unwrap();
+    }
+
+    /// A whole portal exchange with a picker of ours: it reads the request's
+    /// id, says what the user chose for "remember" with `Answer` (nothing at
+    /// all when `answer` is `None`, which is xdph's own picker's case), and
+    /// lets the backend go on. Then `Start` follows, and its answer is
+    /// returned.
+    fn share_with_picker(
+        &self,
+        n: u32,
+        app: &str,
+        options: &[(&str, Value<'static>)],
+        answer: Option<bool>,
+    ) -> Result<Reply, Failure> {
+        let (selecting, id) = self.select_held(n, app, options);
+        if let Some(remember) = answer {
+            self.answer(&id, remember).unwrap();
+        }
+        self.release_select(selecting);
+        self.start_call(n, app)
+    }
+
+    /// `Start` of session `n` on its own thread (the backend may be held).
+    fn start_in_background(
+        &self,
+        n: u32,
+        app: &str,
+    ) -> thread::JoinHandle<Result<(), zbus::Error>> {
+        let frontend = self.frontend.clone();
+        let app = app.to_string();
+        thread::spawn(move || {
+            let handle = ObjectPath::try_from(request(n)).unwrap();
+            let session = ObjectPath::try_from(session(n)).unwrap();
+            let options: HashMap<String, Value<'_>> = HashMap::new();
+            frontend
+                .call_method(
+                    Some(RELAY),
+                    PATH,
+                    Some(SC),
+                    "Start",
+                    &(&handle, &session, app.as_str(), "", &options),
+                )
+                .map(|_| ())
+        })
+    }
 }
 
 /// The token the backend found in the `restore_data` it was sent.
@@ -1337,6 +1445,12 @@ fn sr13_the_control_interface_says_who_is_being_asked() {
         Some(f.pending()).filter(|p| !p.is_empty())
     });
     // Nothing is remembered for this app yet: no preference to preselect.
+    // The request has a name of the relay's own, which is not the bus path of
+    // its handle.
+    assert_eq!(pending.len(), 1);
+    let id = pending[0].9.clone();
+    assert!(!id.is_empty() && !id.contains('/'), "{id:?}");
+    assert_ne!(id, request(5));
     assert_eq!(
         pending,
         vec![(
@@ -1349,6 +1463,7 @@ fn sr13_the_control_interface_says_who_is_being_asked() {
             String::new(),
             String::new(),
             0,
+            id,
         )]
     );
     // While it waits, the frontend cancels the request: the backend hears it.
@@ -1386,6 +1501,12 @@ fn sr14_a_pending_request_without_an_app_id_may_not_be_remembered() {
     let pending = f.wait_for("a pending request", || {
         Some(f.pending()).filter(|p| !p.is_empty())
     });
+    assert_eq!(pending.len(), 1);
+    let id = pending[0].9.clone();
+    assert!(
+        !id.is_empty(),
+        "an id even for an app that cannot be remembered"
+    );
     assert_eq!(
         pending,
         vec![(
@@ -1398,6 +1519,7 @@ fn sr14_a_pending_request_without_an_app_id_may_not_be_remembered() {
             String::new(),
             String::new(),
             0,
+            id,
         )]
     );
     *f.held.lock().unwrap() = false;
@@ -1628,4 +1750,301 @@ fn sr22_the_log_names_no_app_unless_debugging() {
     f.wait_for("the app id in the log", || {
         f.relay_log().contains(APP).then_some(())
     });
+}
+
+// ---- a picker of ours, which always asks the backend for restore data and
+// ---- says what the user chose for "remember" through `Answer`
+
+#[test]
+fn sr23_an_answer_of_no_keeps_nothing_and_the_gesture_still_serves_the_next_session() {
+    let f = Fixture::start("sr23");
+    // Our picker always asks the backend for restore data, so the backend
+    // answers "remember" whatever the user ticked.
+    f.grant(4242, Remember::Permanent);
+    let (response, results) = f.share_with_picker(1, APP, &[], Some(false)).unwrap();
+    assert_eq!(response, 0);
+    assert!(results.contains_key("streams"));
+    // The user said no: nothing listed, nothing on disk.
+    assert!(f.remembered().is_empty());
+    assert!(!f.state_file().exists());
+    // The restore data serves the same gesture, from memory: the next session
+    // of the app a moment later is replayed with no picker, and still
+    // nothing is written.
+    f.grant(4343, Remember::Permanent);
+    let select = f.select_only(2, APP, &[]);
+    assert_eq!(token_in(&select), Some(4242), "{select:?}");
+    assert_eq!(select.persist_mode, Some(2));
+    assert!(f.pending().is_empty(), "a replay shows no picker");
+    f.start_call(2, APP).unwrap();
+    assert!(!f.state_file().exists());
+    // Then the picker shows again, and nothing is kept for later.
+    thread::sleep(PAST_THE_GESTURE);
+    let select = f.select_only(3, APP, &[]);
+    assert_eq!(select.restore, None, "{select:?}");
+    assert_eq!(select.persist_mode, None);
+    assert!(f.remembered().is_empty());
+    assert!(!f.state_file().exists());
+}
+
+#[test]
+fn sr24_the_answer_decides_what_is_kept_whatever_the_backend_says() {
+    let mut f = Fixture::start("sr24");
+    // Yes: the preference is kept when the Start succeeds, and nothing but
+    // the app, the kind of source and its name is on disk.
+    f.grant(4242, Remember::Permanent);
+    f.share_with_picker(1, APP, &[], Some(true)).unwrap();
+    assert_eq!(mode_of(&f.state_file()), 0o600);
+    let text = fs::read_to_string(f.state_file()).unwrap();
+    assert!(text.contains(APP) && text.contains("DP-2"), "{text}");
+    for secret in ["token", "hyprland", "restore", "provider", "payload"] {
+        assert!(!text.contains(secret), "{secret} is on disk: {text}");
+    }
+    let rows = f.remembered();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].0.as_str(), rows[0].3, rows[0].4.as_str()),
+        (APP, 1, "DP-2")
+    );
+
+    // The next picker is told what was chosen last time, and the user now
+    // says no: the preference is erased, from memory and from the file.
+    f.restart_relay();
+    f.grant(4343, Remember::Permanent);
+    let (selecting, id) = f.select_held(2, APP, &[]);
+    let row = f
+        .pending()
+        .into_iter()
+        .find(|r| r.9 == id)
+        .expect("the request is listed");
+    assert_eq!((row.4, row.5.as_str()), (1, "DP-2"));
+    f.answer(&id, false).unwrap();
+    f.release_select(selecting);
+    f.start_call(2, APP).unwrap();
+    assert!(f.remembered().is_empty());
+    let text = fs::read_to_string(f.state_file()).unwrap();
+    assert!(!text.contains(APP) && !text.contains("DP-2"), "{text}");
+
+    // A yes cannot keep a choice the backend gave nothing to describe (no
+    // restore data, no source to name): nothing is kept.
+    f.restart_relay();
+    f.grant(4444, Remember::No);
+    f.share_with_picker(3, APP, &[], Some(true)).unwrap();
+    assert!(f.remembered().is_empty());
+}
+
+#[test]
+fn sr25_an_answer_for_an_unknown_or_answered_request_is_refused_and_changes_nothing() {
+    let f = Fixture::start("sr25");
+    f.grant(4242, Remember::Permanent);
+    let invalid = "org.freedesktop.DBus.Error.InvalidArgs";
+    // Nothing is in progress: nothing to answer, whatever the id.
+    for id in ["req-1", "", "x"] {
+        assert_eq!(f.answer(id, true).unwrap_err().0, invalid, "{id:?}");
+    }
+    // A request in progress. Its id works; the bus path of its handle, one of
+    // the session's, and a made-up id do not.
+    let (selecting, id) = f.select_held(1, APP, &[]);
+    for bad in [
+        request(1),
+        session(1),
+        "req-999".to_string(),
+        id.to_uppercase(),
+        String::new(),
+    ] {
+        assert_eq!(f.answer(&bad, true).unwrap_err().0, invalid, "{bad:?}");
+    }
+    // The first answer stands. A second, the same or the other, is refused
+    // and does not replace it.
+    f.answer(&id, false).unwrap();
+    for second in [true, false] {
+        let (name, message) = f.answer(&id, second).unwrap_err();
+        assert_eq!(name, "org.freedesktop.DBus.Error.Failed");
+        assert_eq!(message, "this request was already answered");
+    }
+    f.release_select(selecting);
+    f.start_call(1, APP).unwrap();
+    assert!(f.remembered().is_empty(), "the first answer, no, stood");
+    assert!(!f.state_file().exists());
+    // A finished request has nothing to answer either.
+    assert_eq!(f.answer(&id, true).unwrap_err().0, invalid);
+
+    // The same goes for another call of the same session: the answer given
+    // at `SelectSources` is not replaced at `Start`.
+    let other = "org.example.Other";
+    let (selecting, first) = f.select_held(2, other, &[]);
+    f.answer(&first, true).unwrap();
+    f.release_select(selecting);
+    *f.held.lock().unwrap() = true;
+    let starting = f.start_in_background(2, other);
+    let row = f.wait_for("the Start request", || {
+        f.pending().into_iter().find(|r| r.0 == other)
+    });
+    assert_ne!(row.9, first, "a new request has a new id");
+    let (name, _) = f.answer(&row.9, false).unwrap_err();
+    assert_eq!(name, "org.freedesktop.DBus.Error.Failed");
+    *f.held.lock().unwrap() = false;
+    starting.join().unwrap().unwrap();
+    let rows = f.remembered();
+    assert_eq!(rows.len(), 1, "the first answer, yes, stood");
+    assert_eq!(rows[0].0, other);
+}
+
+#[test]
+fn sr26_a_program_outside_the_list_cannot_answer() {
+    let f = Fixture::start_with(
+        "sr26",
+        Options {
+            listed: false,
+            ..Options::default()
+        },
+    );
+    f.grant(4242, Remember::Permanent);
+    *f.held_select.lock().unwrap() = true;
+    let waiter = f.share_in_background(1, APP);
+    f.wait_for("the backend's SelectSources", || {
+        f.calls("SelectSources")
+            .into_iter()
+            .find(|c| c.handle == request(1))
+    });
+    // The relay lists nothing for this program, so it guesses: the relay
+    // counts its requests from 1 and this is its first.
+    for guess in ["req-1", "req-2"] {
+        assert_eq!(
+            f.answer(guess, false).unwrap_err().0,
+            "org.freedesktop.DBus.Error.AccessDenied",
+            "{guess}"
+        );
+    }
+    *f.held_select.lock().unwrap() = false;
+    waiter.join().unwrap().unwrap();
+    // The refused "no" changed nothing: with no answer the backend's rule
+    // applies (restore data with persistence means remember).
+    let text = fs::read_to_string(f.state_file()).unwrap();
+    assert!(text.contains(APP), "{text}");
+}
+
+#[test]
+fn sr27_restore_data_is_never_handed_to_an_app_that_did_not_ask_for_it_whatever_the_answer() {
+    let f = Fixture::start("sr27");
+    let persist_of = |results: &HashMap<String, OwnedValue>| {
+        results
+            .get("persist_mode")
+            .and_then(|v| u32::try_from(v.clone()).ok())
+    };
+    // The picker is ours: it always asks the backend for restore data, so
+    // the backend always hands it over, with persistence.
+    f.grant(7, Remember::Permanent);
+    // One app per exchange: the same app a moment later would be the same
+    // gesture, replayed with no picker and so with no answer.
+    let next = std::cell::Cell::new(0u32);
+    let share = |asked: Option<u32>, answer: Option<bool>| {
+        let n = next.get() + 1;
+        next.set(n);
+        let options: Vec<(&str, Value<'static>)> = asked
+            .map(|mode| vec![("persist_mode", Value::from(mode))])
+            .unwrap_or_default();
+        f.share_with_picker(n, &format!("org.example.App{n}"), &options, answer)
+            .unwrap()
+            .1
+    };
+    // An app that asked for no persistence gets none, with a yes, a no, or
+    // no answer at all.
+    for answer in [Some(true), Some(false), None] {
+        for asked in [None, Some(0)] {
+            let results = share(asked, answer);
+            assert!(results.contains_key("streams"));
+            assert!(
+                !results.contains_key("restore_data"),
+                "{asked:?} {answer:?}"
+            );
+            assert!(
+                !results.contains_key("persist_mode"),
+                "{asked:?} {answer:?}"
+            );
+        }
+    }
+    // An app that asked for it gets what it asked, no more, when the user
+    // said yes...
+    let results = share(Some(1), Some(true));
+    assert!(results.contains_key("restore_data"));
+    assert_eq!(persist_of(&results), Some(1));
+    let results = share(Some(2), Some(true));
+    assert!(results.contains_key("restore_data"));
+    assert_eq!(persist_of(&results), Some(2));
+    // ... and nothing when the user said no: the restore data the backend
+    // gave our picker is not a wish to remember, and the portal would store
+    // it as a permission.
+    for asked in [1, 2] {
+        let results = share(Some(asked), Some(false));
+        assert!(results.contains_key("streams"));
+        assert!(!results.contains_key("restore_data"), "asked {asked}");
+        assert!(!results.contains_key("persist_mode"), "asked {asked}");
+    }
+}
+
+#[test]
+fn sr28_a_cancelled_or_failed_start_drops_the_answer() {
+    let mut f = Fixture::start("sr28");
+    // An earlier yes left a preference.
+    f.grant(4242, Remember::Permanent);
+    f.share_with_picker(1, APP, &[], Some(true)).unwrap();
+    let before = fs::read_to_string(f.state_file()).unwrap();
+    // A new relay: the earlier choice is no longer the same gesture, so the
+    // picker shows for the exchanges below (the preference is read again).
+    f.restart_relay();
+    let other = "org.example.Other";
+    let mut n = 1;
+    for mode in [StartMode::Cancel, StartMode::Refuse, StartMode::Gone] {
+        for answer in [false, true] {
+            f.set_mode(mode);
+            // An app with a preference: a no that ends in a cancel or a
+            // failure erases nothing.
+            n += 1;
+            let _ = f.share_with_picker(n, APP, &[], Some(answer));
+            assert_eq!(
+                fs::read_to_string(f.state_file()).unwrap(),
+                before,
+                "{mode:?} {answer}"
+            );
+            // An app with none: a yes that ends in a cancel or a failure
+            // keeps nothing.
+            n += 1;
+            let _ = f.share_with_picker(n, other, &[], Some(answer));
+            assert_eq!(
+                fs::read_to_string(f.state_file()).unwrap(),
+                before,
+                "{mode:?} {answer}"
+            );
+            assert!(f.remembered().iter().all(|r| r.0 != other));
+        }
+    }
+    assert_eq!(f.remembered().len(), 1);
+}
+
+#[test]
+fn sr29_a_replay_of_a_choice_declined_for_remembering_hands_the_app_no_token() {
+    let f = Fixture::start("sr29");
+    f.grant(4242, Remember::Permanent);
+    let persist = [("persist_mode", Value::from(2u32))];
+    let declined = "org.example.Declined";
+    let accepted = "org.example.Accepted";
+    // The user said no for the first app and yes for the second; both asked
+    // the portal for persistence.
+    f.share_with_picker(1, declined, &persist, Some(false))
+        .unwrap();
+    f.share_with_picker(2, accepted, &persist, Some(true))
+        .unwrap();
+    // The next session of each, a moment later, is the same gesture: replayed
+    // with no picker, and asking for persistence again. The restore token goes
+    // to the app the user agreed to remember, and not to the other.
+    for (n, app, handed) in [(3, declined, false), (4, accepted, true)] {
+        f.create(n, app).unwrap();
+        f.select(n, app, &persist).unwrap();
+        let select = f.last_call("SelectSources");
+        assert_eq!(token_in(&select), Some(4242), "{app} is replayed");
+        let (_, results) = f.start_call(n, app).unwrap();
+        assert!(results.contains_key("streams"), "{app}");
+        assert_eq!(results.contains_key("restore_data"), handed, "{app}");
+        assert_eq!(results.contains_key("persist_mode"), handed, "{app}");
+    }
 }

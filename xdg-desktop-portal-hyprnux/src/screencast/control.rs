@@ -1,8 +1,11 @@
 //! The relay's own interface on the session bus, for a picker and a
-//! settings page. It does four things and nothing else:
+//! settings page. It does five things and nothing else:
 //!
-//! - say which apps are being asked right now, with the preference the relay
-//!   holds for each, so the picker can preselect it,
+//! - say which requests are being asked right now, each with a name of the
+//!   relay's own and the preference the relay holds for its app, so the picker
+//!   can preselect it,
+//! - take what the user chose for "remember" in that picker, for one such
+//!   request,
 //! - list the apps a preference is kept for,
 //! - forget one app's preference,
 //! - forget them all.
@@ -14,8 +17,13 @@
 //! process of the same user can run the shell with a configuration of its
 //! own), so what the interface offers is kept small: it never hands out a
 //! capture, a token or restore data (the relay does not keep any on disk), and
-//! it can only list and forget. What a caller gets at worst is a preselection
-//! shown to the user, who still has to validate it in the picker.
+//! it can only list, forget, and say "remember or not" for a request that is
+//! being asked. What a caller gets at worst is a preselection shown to the
+//! user, who still has to validate it in the picker, and a false "remember:
+//! yes", which keeps a preference for the picker to preselect and lets an app
+//! that asked for persistence be handed the restore token it asked for (the
+//! user had picked a source, and the token is for that one only). It never
+//! skips a picker and never grants a capture by itself.
 
 use std::sync::Arc;
 
@@ -43,15 +51,17 @@ async fn allow(header: &Header<'_>, connection: &Connection) -> Result<(), Relay
 
 #[interface(name = "org.freedesktop.impl.portal.desktop.hyprnux.ScreenCastRelay")]
 impl Control {
+    /// 2: `PendingRequests` rows end with the request's id, and `Answer`
+    /// exists (version 1 had neither).
     #[zbus(property(emits_changed_signal = "const"), name = "version")]
     fn version(&self) -> u32 {
-        1
+        2
     }
 
-    /// The apps whose screen-cast request may be showing a picker right now:
+    /// The requests that may be showing a picker right now, the oldest first:
     /// `(app_id, readable name, icon, remember_allowed, preference kind,
     /// preference output, preference window class, preference readable name,
-    /// preference date)`.
+    /// preference date, request)`.
     ///
     /// The name and icon come from the app's desktop file when it has one
     /// (the name falls back to the app id, the icon to empty).
@@ -62,6 +72,9 @@ impl Control {
     /// when there is none, and the date is in unix seconds. A picker may
     /// preselect it and must still let the user choose. The relay never skips
     /// the picker for it, and the app is not told anything about it.
+    /// `request` is the relay's own opaque name for the request (never the
+    /// path of its bus handle), unique over the life of the relay, to give to
+    /// `Answer`.
     async fn pending_requests(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -69,6 +82,30 @@ impl Control {
     ) -> Result<Vec<PendingRow>, RelayError> {
         allow(&header, connection).await?;
         Ok(self.shared.pending_requests())
+    }
+
+    /// Say what the user chose for "remember" in the picker that answers the
+    /// request `request` (an id from `PendingRequests`). Then it is this
+    /// answer that decides: `true` keeps the chosen source as the app's
+    /// preference when the `Start` succeeds, `false` erases the preference and
+    /// hands the app no persistence at all; the restore data the backend
+    /// gives back serves the same gesture (a few seconds, in memory) and says
+    /// nothing about "remember". A request nobody answered keeps xdph's own
+    /// rule (restore data with persistence means "remember").
+    ///
+    /// Taken for a request still in progress, once: an unknown or finished
+    /// request gets `InvalidArgs`, a request (or another call of its session)
+    /// already answered gets `Failed`, and nothing changes in either case.
+    /// A cancelled or failed `Start` drops the answer.
+    async fn answer(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] connection: &Connection,
+        request: &str,
+        remember: bool,
+    ) -> Result<(), RelayError> {
+        allow(&header, connection).await?;
+        self.shared.answer(request, remember)
     }
 
     /// The apps a preference is kept for: `(app_id, readable name, icon,

@@ -37,9 +37,10 @@ use crate::store::Store;
 use crate::wire;
 
 /// One row of `PendingRequests`: the app id, its readable name and icon,
-/// whether a preference may be kept for it, and the preference it has (kind
-/// 0 and empty texts when none): kind, output, window class, readable name,
-/// date in unix seconds.
+/// whether a preference may be kept for it, the preference it has (kind 0 and
+/// empty texts when none: kind, output, window class, readable name, date in
+/// unix seconds), and last the request's id, the relay's own opaque name for
+/// it, to give back to `Answer`.
 pub type PendingRow = (
     String,
     String,
@@ -50,6 +51,7 @@ pub type PendingRow = (
     String,
     String,
     i64,
+    String,
 );
 /// One row of `RememberedApps`: app id, readable name, icon, kind, output,
 /// window class, readable target name, date in unix seconds.
@@ -162,13 +164,44 @@ struct SessionRec {
     owner: String,
     app_id: String,
     asked: Asked,
-    persist_asked: u32,
+    /// The most persistence the `Start` answer may hand back: the mode the app
+    /// asked for, or none when this session replays a choice the user
+    /// declined to remember.
+    persist_cap: u32,
     origin: Origin,
+    /// What a picker of ours said the user chose for "remember", through
+    /// `Answer`, for the `Start` that ends this exchange. Taken once, dropped
+    /// when the call it was given for fails, is cancelled or ends.
+    answer: Option<bool>,
+}
+
+impl SessionRec {
+    fn new(owner: String, app_id: String) -> Self {
+        Self {
+            owner,
+            app_id,
+            asked: Asked::INVALID,
+            persist_cap: 0,
+            origin: Origin::Fresh,
+            answer: None,
+        }
+    }
 }
 
 #[derive(Debug)]
 struct Pending {
     app_id: String,
+    /// The session the call belongs to: where an answer is kept.
+    session: String,
+    /// Counts the relay's requests from 1 over the life of the process; the
+    /// request's id is made from it, never from the bus path of its handle.
+    seq: u64,
+}
+
+impl Pending {
+    fn id(&self) -> String {
+        format!("req-{}", self.seq)
+    }
 }
 
 #[derive(Default)]
@@ -176,6 +209,8 @@ struct State {
     kept: Kept,
     sessions: HashMap<String, SessionRec>,
     pending: HashMap<String, Pending>,
+    /// The number of requests registered so far.
+    requests: u64,
 }
 
 /// Everything the interface objects and the signal thread share.
@@ -290,7 +325,7 @@ impl Shared {
         mut options: HashMap<String, OwnedValue>,
     ) -> (HashMap<String, OwnedValue>, Origin) {
         let asked = wire::asked_from(&options);
-        let persist_asked = wire::persist_mode_from(&options);
+        let mut persist_cap = wire::persist_mode_from(&options);
         let brings = options.contains_key("restore_data");
         let verdict = self
             .state()
@@ -299,11 +334,16 @@ impl Shared {
         let origin = match verdict {
             Verdict::Ask(Why::AppBringsRestore) => Origin::AppRestore,
             Verdict::Ask(_) => Origin::Fresh,
-            Verdict::Replay { restore } => match wire::restore_to_value(&restore) {
+            Verdict::Replay { restore, declined } => match wire::restore_to_value(&restore) {
                 Some(value) => {
                     log_replay(app_id);
                     options.insert("restore_data".to_string(), value);
                     options.insert("persist_mode".to_string(), OwnedValue::from(2u32));
+                    if declined {
+                        // The user said not to remember this choice: the app
+                        // gets no restore token from a replay of it either.
+                        persist_cap = 0;
+                    }
                     Origin::Replay
                 }
                 None => {
@@ -320,10 +360,23 @@ impl Shared {
         };
         if let Some(rec) = self.state().sessions.get_mut(session_path) {
             rec.asked = asked;
-            rec.persist_asked = persist_asked;
+            rec.persist_cap = persist_cap;
             rec.origin = origin;
+            // A new question: an answer to an earlier one does not carry over.
+            rec.answer = None;
         }
         (options, origin)
+    }
+
+    /// A `SelectSources` ended: an answer given for it stays for the `Start`
+    /// only when the backend granted it (a cancelled or failed call drops it).
+    fn finish_select(&self, session_path: &str, result: &Result<Reply, RelayError>) {
+        if matches!(result, Ok((0, _))) {
+            return;
+        }
+        if let Some(rec) = self.state().sessions.get_mut(session_path) {
+            rec.answer = None;
+        }
     }
 
     /// Learn from a `Start`'s end, and shape the answer the frontend gets: it
@@ -335,43 +388,63 @@ impl Shared {
         session_path: &str,
         result: Result<Reply, RelayError>,
     ) -> Result<Reply, RelayError> {
-        let Some(rec) = self.state().sessions.get(session_path).cloned() else {
+        // The answer is used by this `Start` and no other.
+        let Some(rec) = self
+            .state()
+            .sessions
+            .get_mut(session_path)
+            .map(|rec| SessionRec {
+                answer: rec.answer.take(),
+                ..rec.clone()
+            })
+        else {
             return result;
         };
+        let origin = learning_origin(rec.origin, rec.answer);
         let outcome = match &result {
             Ok((response, results)) => wire::outcome(*response, results, rec.asked),
             Err(e) if e.is_no_answer() => Outcome::NoAnswer,
             Err(_) => Outcome::Refused,
         };
-        let changed = self.state().kept.record(
-            &rec.app_id,
-            rec.origin,
-            outcome,
-            Instant::now(),
-            wall_seconds(),
-        );
+        let changed =
+            self.state()
+                .kept
+                .record(&rec.app_id, origin, outcome, Instant::now(), wall_seconds());
         if changed {
             self.persist_logged();
         }
         result.map(|(response, mut results)| {
-            cap_persistence(&mut results, rec.persist_asked);
+            cap_persistence(
+                &mut results,
+                persistence_to_hand_on(origin, rec.persist_cap),
+            );
             (response, results)
         })
     }
 
     // -- requests waiting for the user --
 
-    /// Note that the call at `handle` may be showing a picker for `app_id`.
-    /// A replayed request shows none: callers do not register it.
-    fn add_pending(&self, handle: &str, app_id: &str) -> Result<(), RelayError> {
+    /// Note that the call at `handle`, of the session at `session_path`, may
+    /// be showing a picker for `app_id`. A replayed request shows none:
+    /// callers do not register it.
+    fn add_pending(
+        &self,
+        handle: &str,
+        app_id: &str,
+        session_path: &str,
+    ) -> Result<(), RelayError> {
         let mut state = self.state();
         if state.pending.len() >= MAX_PENDING {
             return Err(RelayError::local("LimitsExceeded", "too many requests"));
         }
+        state.requests += 1;
+        let seq = state.requests;
         state.pending.insert(
             handle.to_string(),
             Pending {
                 app_id: app_id.to_string(),
+                session: session_path.to_string(),
+                seq,
             },
         );
         Ok(())
@@ -379,6 +452,34 @@ impl Shared {
 
     fn remove_pending(&self, handle: &str) {
         self.state().pending.remove(handle);
+    }
+
+    /// What a picker of ours says the user chose for "remember", for the
+    /// listed request `request` (the id `PendingRequests` gave). Taken for a
+    /// request still in progress, once: the first answer of an exchange stands
+    /// and no other replaces it, so a second call, for this request or for
+    /// another call of the same session, is refused. What the answer does is in
+    /// [`Origin::Answered`].
+    pub fn answer(&self, request: &str, remember: bool) -> Result<(), RelayError> {
+        let mut state = self.state();
+        let Some(session) = state
+            .pending
+            .values()
+            .find(|p| p.id() == request)
+            .map(|p| p.session.clone())
+        else {
+            return Err(RelayError::invalid_args("no such request"));
+        };
+        match state.sessions.get_mut(&session) {
+            Some(rec) if rec.answer.is_some() => {
+                Err(RelayError::failed("this request was already answered"))
+            }
+            Some(rec) => {
+                rec.answer = Some(remember);
+                Ok(())
+            }
+            None => Err(RelayError::invalid_args("no such request")),
+        }
     }
 
     // -- the control interface --
@@ -395,21 +496,21 @@ impl Shared {
         (name, found.icon)
     }
 
+    /// One row per request in progress, the oldest first.
     pub fn pending_requests(&self) -> Vec<PendingRow> {
         let state = self.state();
-        let mut apps: Vec<String> = state.pending.values().map(|p| p.app_id.clone()).collect();
-        apps.sort();
-        apps.dedup();
-        let rows: Vec<_> = apps
+        let mut requests: Vec<_> = state.pending.values().collect();
+        requests.sort_by_key(|p| p.seq);
+        let rows: Vec<_> = requests
             .into_iter()
-            .map(|app_id| {
-                let preference = state.kept.preference(&app_id).cloned();
-                (app_id, preference)
+            .map(|p| {
+                let preference = state.kept.preference(&p.app_id).cloned();
+                (p.app_id.clone(), p.id(), preference)
             })
             .collect();
         drop(state);
         rows.into_iter()
-            .map(|(app_id, preference)| {
+            .map(|(app_id, request, preference)| {
                 let (name, icon) = self.describe(&app_id);
                 let remember_allowed = is_trusted_app_id(&app_id);
                 let (kind, output, class, target_name, saved_at) = match preference {
@@ -432,6 +533,7 @@ impl Shared {
                     class,
                     target_name,
                     saved_at,
+                    request,
                 )
             })
             .collect()
@@ -501,6 +603,30 @@ impl Shared {
             .map_err(|e| zbus::fdo::Error::Failed(format!("unreadable property: {e}")))?;
         u32::try_from(value)
             .map_err(|e| zbus::fdo::Error::Failed(format!("unexpected property type: {e}")))
+    }
+}
+
+/// How a `Start` is learned from. A choice of the user's own that a picker of
+/// ours answered becomes [`Origin::Answered`]; for any other origin an answer
+/// means nothing (a replay shows no picker, and the consent behind an app's own
+/// restore data is the portal's).
+fn learning_origin(origin: Origin, answer: Option<bool>) -> Origin {
+    match (origin, answer) {
+        (Origin::Fresh, Some(remember)) => Origin::Answered(remember),
+        (origin, _) => origin,
+    }
+}
+
+/// The persistence mode the app may be handed back at most. What the session
+/// allows (`cap`: the mode the app asked for, none for a replay of a choice
+/// the user declined to remember; see [`cap_persistence`]), and none when the
+/// user said not to remember: our picker always asks the backend for restore
+/// data, so the backend hands it over even then, and the portal frontend
+/// would store it as a permission for an app that asked for persistence.
+fn persistence_to_hand_on(origin: Origin, cap: u32) -> u32 {
+    match origin {
+        Origin::Answered(false) => 0,
+        _ => cap,
     }
 }
 
@@ -656,13 +782,7 @@ impl ScreenCastRelay {
         let session_path = session_handle.as_str();
         self.shared.open_session(
             session_path,
-            SessionRec {
-                owner: sender.clone(),
-                app_id: app_id.to_string(),
-                asked: Asked::INVALID,
-                persist_asked: 0,
-                origin: Origin::Fresh,
-            },
+            SessionRec::new(sender.clone(), app_id.to_string()),
         )?;
         if let Err(e) = export_request(connection, handle.as_str(), &sender).await {
             self.shared.drop_session(session_path);
@@ -732,7 +852,8 @@ impl ScreenCastRelay {
         // here, at `SelectSources`), unless the choice is replayed.
         let waiting = origin != Origin::Replay;
         if waiting {
-            self.shared.add_pending(handle.as_str(), app_id)?;
+            self.shared
+                .add_pending(handle.as_str(), app_id, session_handle.as_str())?;
         }
         let result = match export_request(connection, handle.as_str(), &sender).await {
             Err(e) => Err(e),
@@ -755,6 +876,7 @@ impl ScreenCastRelay {
         if waiting {
             self.shared.remove_pending(handle.as_str());
         }
+        self.shared.finish_select(session_handle.as_str(), &result);
         result
     }
 
@@ -780,7 +902,13 @@ impl ScreenCastRelay {
         }
         let waiting = rec.origin != Origin::Replay;
         if waiting {
-            self.shared.add_pending(handle.as_str(), app_id)?;
+            if let Err(e) =
+                self.shared
+                    .add_pending(handle.as_str(), app_id, session_handle.as_str())
+            {
+                // The call fails, and with it any answer given for it.
+                return self.shared.finish_start(session_handle.as_str(), Err(e));
+            }
         }
         let result = match export_request(connection, handle.as_str(), &sender).await {
             Err(e) => Err(e),
@@ -959,12 +1087,35 @@ mod tests {
         Shared::new(None, Lookup::with_dirs(vec![]))
     }
 
+    /// A session of `app` as the frontend's `CreateSession` opens it.
+    fn open(shared: &Shared, session_path: &str, app: &str) {
+        shared
+            .open_session(
+                session_path,
+                SessionRec::new(":1.1".to_string(), app.to_string()),
+            )
+            .unwrap();
+    }
+
+    /// The id of the one request of `app` in progress.
+    fn id_of(shared: &Shared, app: &str) -> String {
+        let rows = shared.pending_requests();
+        let mut mine = rows.iter().filter(|r| r.0 == app);
+        let row = mine.next().expect("a request of that app is listed");
+        assert!(mine.next().is_none(), "only one request of that app");
+        row.9.clone()
+    }
+
     #[test]
     fn a_pending_request_carries_the_preference_of_its_app() {
         let shared = shared();
-        shared.add_pending("/r/1", "org.example.Rec").unwrap();
-        shared.add_pending("/r/2", "org.example.Other").unwrap();
-        shared.add_pending("/r/3", "").unwrap();
+        shared
+            .add_pending("/r/1", "org.example.Rec", "/s/1")
+            .unwrap();
+        shared
+            .add_pending("/r/2", "org.example.Other", "/s/2")
+            .unwrap();
+        shared.add_pending("/r/3", "", "/s/3").unwrap();
         // Nothing kept yet: kind 0, empty texts, no date.
         let rows = shared.pending_requests();
         assert_eq!(rows.len(), 3);
@@ -1005,12 +1156,194 @@ mod tests {
     fn the_list_of_pending_requests_is_bounded() {
         let shared = shared();
         for i in 0..MAX_PENDING {
-            shared.add_pending(&format!("/r/{i}"), "a.b").unwrap();
+            shared
+                .add_pending(&format!("/r/{i}"), "a.b", "/s/1")
+                .unwrap();
         }
-        let error = shared.add_pending("/r/more", "a.b").unwrap_err();
+        let error = shared.add_pending("/r/more", "a.b", "/s/1").unwrap_err();
         assert_eq!(error.name, "org.freedesktop.DBus.Error.LimitsExceeded");
         shared.remove_pending("/r/0");
-        assert!(shared.add_pending("/r/more", "a.b").is_ok());
+        assert!(shared.add_pending("/r/more", "a.b", "/s/1").is_ok());
+    }
+
+    #[test]
+    fn each_request_has_its_own_id_that_is_never_a_bus_path_nor_reused() {
+        let shared = shared();
+        let mut seen = std::collections::HashSet::new();
+        // The same app twice at once, then again once they are gone: all
+        // different, in the order the requests came.
+        for round in 0..3 {
+            let first = format!("/org/freedesktop/portal/desktop/request/1_9/a{round}");
+            let second = format!("/org/freedesktop/portal/desktop/request/1_9/b{round}");
+            shared.add_pending(&first, "a.b", "/s/1").unwrap();
+            shared.add_pending(&second, "a.b", "/s/2").unwrap();
+            let rows = shared.pending_requests();
+            assert_eq!(rows.len(), 2);
+            for row in &rows {
+                assert!(
+                    !row.9.is_empty() && !row.9.contains('/'),
+                    "{:?} must not look like a bus path",
+                    row.9
+                );
+                assert!(seen.insert(row.9.clone()), "{:?} came twice", row.9);
+            }
+            shared.remove_pending(&first);
+            shared.remove_pending(&second);
+        }
+        assert_eq!(seen.len(), 6);
+    }
+
+    #[test]
+    fn an_answer_is_taken_once_for_a_request_that_is_in_progress() {
+        let shared = shared();
+        open(&shared, "/s/1", "org.example.Rec");
+        // Nothing listed yet: nothing to answer.
+        let error = shared.answer("req-1", true).unwrap_err();
+        assert_eq!(error.name, "org.freedesktop.DBus.Error.InvalidArgs");
+        shared
+            .add_pending("/r/1", "org.example.Rec", "/s/1")
+            .unwrap();
+        let id = id_of(&shared, "org.example.Rec");
+        // An id the relay never gave, and the bus path of the handle, are
+        // refused and change nothing.
+        for unknown in ["", "req-0", "req-99", "/r/1", "1", "REQ-1"] {
+            let error = shared.answer(unknown, true).unwrap_err();
+            assert_eq!(
+                error.name, "org.freedesktop.DBus.Error.InvalidArgs",
+                "{unknown:?}"
+            );
+        }
+        assert_eq!(shared.state().sessions["/s/1"].answer, None);
+        // The first answer stands; a second one, the same or the other, is
+        // refused and does not replace it.
+        shared.answer(&id, false).unwrap();
+        assert_eq!(shared.state().sessions["/s/1"].answer, Some(false));
+        for second in [true, false] {
+            let error = shared.answer(&id, second).unwrap_err();
+            assert_eq!(error.name, "org.freedesktop.DBus.Error.Failed");
+            assert_eq!(
+                error.description.as_deref(),
+                Some("this request was already answered")
+            );
+        }
+        assert_eq!(shared.state().sessions["/s/1"].answer, Some(false));
+        // Another call of the same session (the `Start` after the
+        // `SelectSources`) does not get to change it either.
+        shared
+            .add_pending("/r/2", "org.example.Rec", "/s/1")
+            .unwrap();
+        let second_id = shared
+            .pending_requests()
+            .into_iter()
+            .map(|r| r.9)
+            .find(|r| *r != id)
+            .unwrap();
+        assert!(shared.answer(&second_id, true).is_err());
+        assert_eq!(shared.state().sessions["/s/1"].answer, Some(false));
+        // Once the request is over there is nothing to answer.
+        shared.remove_pending("/r/1");
+        shared.remove_pending("/r/2");
+        assert!(shared.answer(&id, true).is_err());
+        assert!(shared.answer(&second_id, true).is_err());
+    }
+
+    #[test]
+    fn an_answer_for_a_session_that_is_gone_is_refused() {
+        let shared = shared();
+        open(&shared, "/s/1", "org.example.Rec");
+        shared
+            .add_pending("/r/1", "org.example.Rec", "/s/1")
+            .unwrap();
+        let id = id_of(&shared, "org.example.Rec");
+        shared.drop_session("/s/1");
+        let error = shared.answer(&id, true).unwrap_err();
+        assert_eq!(error.name, "org.freedesktop.DBus.Error.InvalidArgs");
+    }
+
+    #[test]
+    fn an_answer_lives_for_one_start_and_not_beyond_a_failed_select() {
+        let shared = shared();
+        let app = "org.example.Rec";
+        let answer_now = |shared: &Shared| {
+            shared.add_pending("/r/1", app, "/s/1").unwrap();
+            let id = id_of(shared, app);
+            shared.answer(&id, true).unwrap();
+            shared.remove_pending("/r/1");
+        };
+        let held = |shared: &Shared| shared.state().sessions["/s/1"].answer;
+        open(&shared, "/s/1", app);
+
+        // A `SelectSources` that the backend granted keeps it for `Start`.
+        answer_now(&shared);
+        shared.finish_select("/s/1", &Ok((0, HashMap::new())));
+        assert_eq!(held(&shared), Some(true));
+        // A new question starts afresh.
+        let _ = shared.plan_select("/s/1", app, HashMap::new());
+        assert_eq!(held(&shared), None);
+        // One that was cancelled, refused or failed drops it.
+        for result in [
+            Ok((1, HashMap::new())),
+            Ok((2, HashMap::new())),
+            Err(RelayError::access_denied("no")),
+            Err(RelayError::failed("gone")),
+        ] {
+            answer_now(&shared);
+            shared.finish_select("/s/1", &result);
+            assert_eq!(held(&shared), None, "{result:?}");
+        }
+        // A `Start` that ends, however it ends, drops it, and learns nothing
+        // from a failure.
+        for result in [
+            Err(RelayError::access_denied("no")),
+            Err(RelayError::failed("gone")),
+            Ok((1, HashMap::new())),
+        ] {
+            answer_now(&shared);
+            shared.finish_select("/s/1", &Ok((0, HashMap::new())));
+            let _ = shared.finish_start("/s/1", result);
+            assert_eq!(held(&shared), None);
+            assert!(shared.state().kept.preferences().is_empty());
+        }
+    }
+
+    #[test]
+    fn an_answer_only_means_something_for_a_choice_of_the_users_own() {
+        for answer in [None, Some(true), Some(false)] {
+            // A replay shows no picker, and an app's own restore data is the
+            // portal's: neither learns from an answer.
+            assert_eq!(learning_origin(Origin::Replay, answer), Origin::Replay);
+            assert_eq!(
+                learning_origin(Origin::AppRestore, answer),
+                Origin::AppRestore
+            );
+        }
+        assert_eq!(learning_origin(Origin::Fresh, None), Origin::Fresh);
+        assert_eq!(
+            learning_origin(Origin::Fresh, Some(true)),
+            Origin::Answered(true)
+        );
+        assert_eq!(
+            learning_origin(Origin::Fresh, Some(false)),
+            Origin::Answered(false)
+        );
+    }
+
+    #[test]
+    fn a_no_to_remember_hands_the_app_no_persistence_whatever_it_asked() {
+        for asked in [0, 1, 2] {
+            assert_eq!(persistence_to_hand_on(Origin::Answered(false), asked), 0);
+            assert_eq!(persistence_to_hand_on(Origin::Answered(true), asked), asked);
+            assert_eq!(persistence_to_hand_on(Origin::Fresh, asked), asked);
+            assert_eq!(persistence_to_hand_on(Origin::Replay, asked), asked);
+            assert_eq!(persistence_to_hand_on(Origin::AppRestore, asked), asked);
+        }
+        // And at 0 the restore data and the mode are not handed on at all.
+        let mut results = results_with(Some(2), true);
+        cap_persistence(
+            &mut results,
+            persistence_to_hand_on(Origin::Answered(false), 2),
+        );
+        assert!(!results.contains_key("restore_data") && !results.contains_key("persist_mode"));
     }
 
     #[test]

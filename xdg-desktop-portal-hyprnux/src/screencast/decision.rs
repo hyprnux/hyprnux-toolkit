@@ -14,6 +14,8 @@
 //!   kind of source, the output name or window class, a readable name, the
 //!   date). It never holds restore data and is never replayed: it is handed to
 //!   the picker, which shows anyway and may preselect it. Written to a file.
+//!   Whether the user wanted it kept is the backend's answer (xdph's own
+//!   picker), or the explicit answer of a picker of ours ([`Origin::Answered`]).
 //!
 //! Nothing here is ever kept or replayed for an empty or malformed app id, for
 //! another source type than the one that was granted, or for a request with
@@ -181,6 +183,9 @@ pub struct Preference {
 struct Gesture {
     grant: Grant,
     at: Instant,
+    /// The user answered "do not remember" for this choice (a picker of ours
+    /// said so): the sessions that replay it hand the app no persistence.
+    declined: bool,
 }
 
 /// Why the picker is left to show (or the backend to decide).
@@ -199,16 +204,27 @@ pub enum Why {
 pub enum Verdict {
     Ask(Why),
     /// The same gesture: give the backend this restore data, no picker.
+    /// `declined`: the user answered "do not remember" for it, so the app is
+    /// handed no persistence from this replay either.
     Replay {
         restore: Restore,
+        declined: bool,
     },
 }
 
 /// How a `SelectSources` was served, which says what its `Start` may teach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
-    /// Nothing replayed: whatever comes back is the user's own choice.
+    /// Nothing replayed: whatever comes back is the user's own choice, and
+    /// whether to remember it is read from the backend's answer (restore data
+    /// with `persist_mode` 2), which is how xdph's own picker says it.
     Fresh,
+    /// Like [`Origin::Fresh`], and a picker of ours said explicitly what the
+    /// user chose for "remember" (the control interface's `Answer`). That is
+    /// the answer: the restore data the backend hands back then serves the
+    /// same gesture only (a picker that always asks for it, as ours does, says
+    /// nothing about "remember" by it).
+    Answered(bool),
     /// The app brought restore data. Its consent is the portal's: nothing is
     /// learned from it.
     AppRestore,
@@ -320,6 +336,7 @@ impl Kept {
             Some(gesture) if !gesture.grant.covers(asked) => Verdict::Ask(Why::DifferentRequest),
             Some(gesture) => Verdict::Replay {
                 restore: gesture.grant.restore.clone(),
+                declined: gesture.declined,
             },
         }
     }
@@ -328,10 +345,14 @@ impl Kept {
     /// in `outcome`. Returns whether the preferences changed (the caller
     /// writes the file then). `wall` is the clock in unix seconds.
     ///
-    /// The "remember" answer is the backend's: restore data with
-    /// `persist_mode` 2 means the user ticked it, anything else means not.
-    /// Only a choice the user made (`Origin::Fresh`) writes or erases a
-    /// preference.
+    /// Whether the user wants it remembered is, for a choice made in a picker
+    /// that said nothing explicit (`Origin::Fresh`), the backend's answer:
+    /// restore data with `persist_mode` 2 means the user ticked it, anything
+    /// else means not. When a picker of ours answered (`Origin::Answered`),
+    /// its answer decides and the backend's `persist_mode` only says whether
+    /// the restore data may serve the same gesture. Only a choice the user made
+    /// (`Fresh` or `Answered`) writes or erases a preference; a cancelled or
+    /// failed `Start` (and with it the answer) teaches nothing.
     pub fn record(
         &mut self,
         app_id: &str,
@@ -347,20 +368,28 @@ impl Kept {
         }
         match (origin, outcome) {
             (_, Outcome::NoAnswer) | (Origin::AppRestore, _) => false,
-            (Origin::Fresh, Outcome::Granted(Some((grant, persist)))) => {
+            (Origin::Fresh | Origin::Answered(_), Outcome::Granted(Some((grant, persist)))) => {
                 if persist != Persist::Never {
-                    self.put_gesture(app_id, grant.clone(), now);
+                    let declined = origin == Origin::Answered(false);
+                    self.put_gesture(app_id, grant.clone(), now, declined);
                 }
-                if persist == Persist::Always {
+                let remember = match origin {
+                    Origin::Answered(remember) => remember,
+                    _ => persist == Persist::Always,
+                };
+                if remember {
                     self.put_preference(app_id, grant.target, wall)
                 } else {
                     self.forget_preference(app_id)
                 }
             }
-            // Granted with no restore data: the user did not ask to remember.
-            (Origin::Fresh, Outcome::Granted(None)) => self.forget_preference(app_id),
+            // Granted with no restore data: nothing says what was picked, so
+            // an older preference no longer says what the user picked.
+            (Origin::Fresh | Origin::Answered(_), Outcome::Granted(None)) => {
+                self.forget_preference(app_id)
+            }
             // A cancel or a refusal: nothing learned, nothing erased.
-            (Origin::Fresh, Outcome::Cancelled | Outcome::Refused) => false,
+            (Origin::Fresh | Origin::Answered(_), Outcome::Cancelled | Outcome::Refused) => false,
             (Origin::Replay, Outcome::Granted(Some((grant, _)))) => {
                 self.refresh(app_id, &grant);
                 false
@@ -389,7 +418,7 @@ impl Kept {
         count
     }
 
-    fn put_gesture(&mut self, app_id: &str, grant: Grant, now: Instant) {
+    fn put_gesture(&mut self, app_id: &str, grant: Grant, now: Instant, declined: bool) {
         if self.gestures.len() >= MAX_GESTURES && !self.gestures.contains_key(app_id) {
             if let Some(oldest) = self
                 .gestures
@@ -400,8 +429,14 @@ impl Kept {
                 self.gestures.remove(&oldest);
             }
         }
-        self.gestures
-            .insert(app_id.to_string(), Gesture { grant, at: now });
+        self.gestures.insert(
+            app_id.to_string(),
+            Gesture {
+                grant,
+                at: now,
+                declined,
+            },
+        );
     }
 
     /// Keep `target` as the preference of `app_id`. True when the list
@@ -514,7 +549,7 @@ mod tests {
 
     fn replayed(verdict: &Verdict) -> Option<u8> {
         match verdict {
-            Verdict::Replay { restore } => Some(restore.data[0]),
+            Verdict::Replay { restore, .. } => Some(restore.data[0]),
             Verdict::Ask(_) => None,
         }
     }
@@ -604,6 +639,190 @@ mod tests {
         // Nothing to erase: no change reported.
         let mut empty = Kept::default();
         assert!(!empty.record(APP, Origin::Fresh, Outcome::Granted(None), t0, 1));
+    }
+
+    // -- an explicit answer from a picker of ours --
+
+    #[test]
+    fn the_answer_decides_remember_and_the_backend_only_serves_the_gesture() {
+        // The table, with and without an answer: for each way the backend can
+        // say "persist", whether a preference is kept and whether the same
+        // gesture replays. A picker of ours always asks for restore data, so
+        // the backend says "always" whatever the user ticked: the answer is
+        // what counts for the preference.
+        let t0 = Instant::now();
+        let ask = asked(SOURCE_MONITOR, false);
+        let table = [
+            // No answer: the backend's mode is the answer (xdph's picker).
+            (Origin::Fresh, Persist::Always, true, true),
+            (Origin::Fresh, Persist::Session, false, true),
+            (Origin::Fresh, Persist::Never, false, false),
+            // An answer of yes: a preference whatever the backend said.
+            (Origin::Answered(true), Persist::Always, true, true),
+            (Origin::Answered(true), Persist::Session, true, true),
+            (Origin::Answered(true), Persist::Never, true, false),
+            // An answer of no: none, even when the backend says "always".
+            (Origin::Answered(false), Persist::Always, false, true),
+            (Origin::Answered(false), Persist::Session, false, true),
+            (Origin::Answered(false), Persist::Never, false, false),
+        ];
+        for (origin, persist, preference, gesture) in table {
+            let mut kept = Kept::default();
+            kept.record(
+                APP,
+                origin,
+                Outcome::Granted(Some((monitor_grant(), persist))),
+                t0,
+                1000,
+            );
+            assert_eq!(
+                kept.preference(APP).is_some(),
+                preference,
+                "preference for {origin:?} {persist:?}"
+            );
+            let replays = replayed(&kept.decide(APP, ask, false, at(t0, 1))).is_some();
+            assert_eq!(replays, gesture, "gesture for {origin:?} {persist:?}");
+            // Whatever was kept, the picker shows once the gesture is over.
+            assert!(
+                replayed(&kept.decide(APP, ask, false, at(t0, 5))).is_none(),
+                "{origin:?} {persist:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_of_no_erases_the_older_preference_and_yes_replaces_it() {
+        let t0 = Instant::now();
+        let granted = |persist| Outcome::Granted(Some((monitor_grant(), persist)));
+        let mut kept = kept_after_choice(Persist::Always, t0);
+        assert!(kept.record(
+            APP,
+            Origin::Answered(false),
+            granted(Persist::Always),
+            at(t0, 100),
+            2000
+        ));
+        assert!(kept.preference(APP).is_none());
+        // Nothing to erase any more: no change, so no file write.
+        assert!(!kept.record(
+            APP,
+            Origin::Answered(false),
+            granted(Persist::Always),
+            at(t0, 200),
+            3000
+        ));
+        // Yes keeps it again, and the same target again is no change.
+        assert!(kept.record(
+            APP,
+            Origin::Answered(true),
+            granted(Persist::Always),
+            at(t0, 300),
+            4000
+        ));
+        assert_eq!(kept.preference(APP).unwrap().saved_at, 4000);
+        assert!(!kept.record(
+            APP,
+            Origin::Answered(true),
+            granted(Persist::Session),
+            at(t0, 400),
+            5000
+        ));
+        assert_eq!(kept.preference(APP).unwrap().saved_at, 4000);
+        // A grant with no restore data says nothing about what was picked:
+        // even an answer of yes cannot keep it, and the older one goes.
+        assert!(kept.record(
+            APP,
+            Origin::Answered(true),
+            Outcome::Granted(None),
+            at(t0, 500),
+            6000
+        ));
+        assert!(kept.preference(APP).is_none());
+    }
+
+    #[test]
+    fn an_answer_is_dropped_with_a_cancelled_or_failed_start() {
+        let t0 = Instant::now();
+        for answer in [true, false] {
+            for outcome in [Outcome::Cancelled, Outcome::Refused, Outcome::NoAnswer] {
+                // Nothing is erased...
+                let mut kept = kept_after_choice(Persist::Always, t0);
+                assert!(!kept.record(
+                    APP,
+                    Origin::Answered(answer),
+                    outcome.clone(),
+                    at(t0, 100),
+                    2000
+                ));
+                assert_eq!(kept.preferences().len(), 1, "{answer} {outcome:?}");
+                // ... and nothing is written.
+                let mut empty = Kept::default();
+                assert!(!empty.record(
+                    APP,
+                    Origin::Answered(answer),
+                    outcome.clone(),
+                    at(t0, 100),
+                    2000
+                ));
+                assert!(empty.preferences().is_empty(), "{answer} {outcome:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_replay_of_a_choice_the_user_declined_to_remember_says_so() {
+        // The sessions that replay it must hand the app no persistence either.
+        let t0 = Instant::now();
+        let ask = asked(SOURCE_MONITOR, false);
+        let declined_by = |kept: &Kept, secs| match kept.decide(APP, ask, false, at(t0, secs)) {
+            Verdict::Replay { declined, .. } => declined,
+            other => panic!("{other:?}"),
+        };
+        for (origin, declined) in [
+            (Origin::Fresh, false),
+            (Origin::Answered(true), false),
+            (Origin::Answered(false), true),
+        ] {
+            let mut kept = Kept::default();
+            let granted = Outcome::Granted(Some((monitor_grant(), Persist::Always)));
+            kept.record(APP, origin, granted, t0, 1);
+            assert_eq!(declined_by(&kept, 1), declined, "{origin:?}");
+            // A replay that brings rotated data does not change it.
+            let rotated = grant(ask, monitor_target("DP-2"), 9);
+            kept.record(
+                APP,
+                Origin::Replay,
+                Outcome::Granted(Some((rotated, Persist::Always))),
+                at(t0, 2),
+                2,
+            );
+            assert_eq!(declined_by(&kept, 3), declined, "{origin:?} after a replay");
+        }
+        // A new choice replaces it.
+        let mut kept = Kept::default();
+        let granted = || Outcome::Granted(Some((monitor_grant(), Persist::Always)));
+        kept.record(APP, Origin::Answered(false), granted(), t0, 1);
+        assert!(declined_by(&kept, 1));
+        kept.record(APP, Origin::Answered(true), granted(), at(t0, 2), 2);
+        assert!(!declined_by(&kept, 3));
+    }
+
+    #[test]
+    fn an_answer_never_keeps_anything_for_an_untrusted_app_id() {
+        let t0 = Instant::now();
+        let long = "x".repeat(256);
+        let mut kept = Kept::default();
+        for bad in ["", "../x", "a b", long.as_str()] {
+            assert!(!kept.record(
+                bad,
+                Origin::Answered(true),
+                Outcome::Granted(Some((monitor_grant(), Persist::Always))),
+                t0,
+                1
+            ));
+        }
+        assert!(kept.preferences().is_empty());
+        assert!(kept.gestures.is_empty());
     }
 
     #[test]
