@@ -63,8 +63,13 @@ pub fn clean_text(text: &str, max_bytes: usize) -> String {
     out.trim().to_string()
 }
 
-/// What the app asked in `SelectSources`. Anything malformed becomes
-/// [`Asked::INVALID`], which never matches a granted question.
+/// What the app asked in `SelectSources`. An option that is not there is the
+/// portal's default (`types` monitors, `multiple` off): an app that says
+/// nothing asks for the default. An option that is there with a value of the
+/// wrong kind makes the whole question [`Asked::INVALID`]. A `types` of 0, or
+/// with bits the portal does not know, is kept as it is and is not valid
+/// ([`Asked::is_valid`]): it is not a mask, so it never matches a granted
+/// question, and it is not the same as an absent `types`.
 pub fn asked_from(options: &HashMap<String, OwnedValue>) -> Asked {
     let types = match options.get("types") {
         None => Asked::DEFAULT.types,
@@ -445,6 +450,31 @@ mod tests {
         let mut ok = restore_from_value(&restore_value("DP-2")).unwrap();
         ok.data.extend_from_slice(&[0, 0]);
         assert_eq!(restore_to_value(&ok), None);
+    }
+
+    #[test]
+    fn an_absent_types_asks_for_monitors_and_a_zero_or_unknown_one_is_not_a_mask() {
+        let mut options: HashMap<String, OwnedValue> = HashMap::new();
+        // Nothing said about the types, with or without the other options:
+        // the portal's default, monitors.
+        assert_eq!(asked_from(&options).types, SOURCE_MONITOR);
+        assert!(asked_from(&options).is_valid());
+        options.insert("multiple".to_string(), OwnedValue::from(true));
+        assert_eq!(asked_from(&options).types, SOURCE_MONITOR);
+        assert!(asked_from(&options).is_valid());
+        // Every mask of known types is itself.
+        for types in 1u32..=7 {
+            options.insert("types".to_string(), OwnedValue::from(types));
+            let asked = asked_from(&options);
+            assert_eq!((asked.types, asked.is_valid()), (types, true));
+        }
+        // A 0, or a mask with a bit the portal does not know, is said and is
+        // not a mask: kept as it was, never valid, never an absent `types`.
+        for types in [0u32, 8, 9, 16, u32::MAX] {
+            options.insert("types".to_string(), OwnedValue::from(types));
+            let asked = asked_from(&options);
+            assert_eq!((asked.types, asked.is_valid()), (types, false));
+        }
     }
 
     #[test]

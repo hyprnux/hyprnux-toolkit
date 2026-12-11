@@ -142,6 +142,9 @@ fn finish(
     info: Option<&Info>,
     relay: Option<&dyn Relay>,
 ) -> Outcome {
+    // Without a word from the relay the launcher does not know what was
+    // asked: 0, which allows every kind, as xdph's own picker does. A relay's
+    // answer is never 0 (see `asked_types`).
     let types = info.map_or(0, |info| info.types);
     let Some(target) = validate(target, lists, types) else {
         log::note("the shell chose something that is not on the lists: nothing is shared");
@@ -179,6 +182,9 @@ pub fn converse(
         id,
         token_default: input.allow_token,
         relay: info.as_ref().is_some_and(|info| info.remember_allowed),
+        // What the shell is sent is what the launcher checks the answer
+        // against: the relay's mask with a 0 read as monitors, or 0 when no
+        // relay said what was asked.
         types: info.as_ref().map_or(0, |info| info.types),
         app: info.as_ref().map(|info| info.app.clone()),
         remembered: info.as_ref().and_then(|info| info.remembered.clone()),
@@ -574,7 +580,94 @@ mod tests {
                 Outcome::Selected("[SELECTION]/screen:DP-2\n".to_string())
             );
             assert!(relay.answers().is_empty());
-            assert_eq!(remote.join().unwrap()["app"], Value::Null);
+            // No row for this request: nothing is known of what was asked.
+            let request = remote.join().unwrap();
+            assert_eq!(request["app"], Value::Null);
+            assert_eq!(request["types"], json!(0));
+        }
+    }
+
+    #[test]
+    fn what_the_relay_says_the_app_asked_decides_what_may_be_chosen_and_is_sent_to_the_shell() {
+        let kinds = [
+            ("screen:DP-2", "[SELECTION]r/screen:DP-2\n"),
+            ("window:42", "[SELECTION]r/window:42\n"),
+            (
+                "region:DP-2@0,0,10,10",
+                "[SELECTION]r/region:DP-2@0,0,10,10\n",
+            ),
+            ("workspace:5", "[SELECTION]r/workspace-id:5\n"),
+        ];
+        // The mask in the relay's row, the mask the shell is sent, and
+        // whether a screen, a window, a region and a workspace may be chosen.
+        // A 0 is a question with no usable mask: it reads as monitors.
+        for (in_the_row, sent, allowed) in [
+            (0u32, 1u32, [true, false, true, true]),
+            (1, 1, [true, false, true, true]),
+            (2, 2, [false, true, false, false]),
+            (3, 3, [true, true, true, true]),
+            (4, 4, [false, false, true, true]),
+        ] {
+            for ((chosen, line), allowed) in kinds.into_iter().zip(allowed) {
+                let what = format!("row {in_the_row}, {chosen}");
+                let relay = FakeRelay::with(vec![row("r5", in_the_row, true)]);
+                let (mut shell, remote) = shell_running(move |remote, request| {
+                    remote.shown();
+                    remote.chose(chosen, false);
+                    request
+                });
+                let outcome = run(&mut shell, Some(&relay));
+                if allowed {
+                    assert_eq!(outcome, Outcome::Selected(line.to_string()), "{what}");
+                    assert_eq!(relay.answers(), vec![("r5".to_string(), false)], "{what}");
+                } else {
+                    assert_eq!(outcome, Outcome::Nothing(1), "{what}");
+                    assert!(relay.answers().is_empty(), "{what}");
+                }
+                assert_eq!(remote.join().unwrap()["types"], json!(sent), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_zero_from_a_relay_that_keeps_nothing_for_the_app_is_sent_as_monitors_too() {
+        let relay = FakeRelay::with(vec![row("r5", 0, false)]);
+        let (mut shell, remote) = shell_running(|remote, request| {
+            remote.shown();
+            remote.chose("window:42", false);
+            request
+        });
+        // A window is not what an app that asked for the default may be given.
+        assert_eq!(run(&mut shell, Some(&relay)), Outcome::Nothing(1));
+        let request = remote.join().unwrap();
+        assert_eq!(request["types"], json!(1));
+        assert_eq!(request["relay"], json!(false));
+    }
+
+    #[test]
+    fn without_the_relay_every_kind_may_be_chosen_and_the_shell_is_sent_a_zero() {
+        for (chosen, line) in [
+            ("screen:DP-2", "[SELECTION]/screen:DP-2\n"),
+            ("window:42", "[SELECTION]/window:42\n"),
+            (
+                "region:DP-2@0,0,10,10",
+                "[SELECTION]/region:DP-2@0,0,10,10\n",
+            ),
+            ("workspace:5", "[SELECTION]/workspace-id:5\n"),
+        ] {
+            let (mut shell, remote) = shell_running(move |remote, request| {
+                remote.shown();
+                remote.chose(chosen, false);
+                request
+            });
+            assert_eq!(
+                run(&mut shell, None),
+                Outcome::Selected(line.to_string()),
+                "{chosen}"
+            );
+            let request = remote.join().unwrap();
+            assert_eq!(request["types"], json!(0), "{chosen}");
+            assert_eq!(request["relay"], json!(false), "{chosen}");
         }
     }
 

@@ -56,8 +56,8 @@ use crate::wire;
 /// `x,y,width,height` is in the window class column, 4 a workspace, whose
 /// name is the readable name), the request's id (the relay's own opaque name for it, to
 /// give back to `Answer`), the source types the app asked for (a mask of the
-/// portal's source types: 1 monitor, 2 window, 4 virtual; 0 when the request
-/// is malformed) and the phase the request is in ([`Phase::code`]).
+/// portal's source types: 1 monitor, 2 window, 4 virtual; 1 when the app gave
+/// none; 0 when its `types` is not a mask) and the phase the request is in ([`Phase::code`]).
 pub type PendingRow = (
     String,
     String,
@@ -249,7 +249,8 @@ struct Pending {
     /// Counts the relay's requests from 1 over the life of the process; the
     /// request's id is made from it, never from the bus path of its handle.
     seq: u64,
-    /// The source types the app asked for (0 when the request was malformed).
+    /// The source types the app asked for: monitors when it gave none, 0 when
+    /// its `types` is not a mask.
     types: u32,
     phase: Phase,
     /// The app (or the frontend for it) closed the request while it waited
@@ -715,8 +716,10 @@ impl Shared {
         }
         state.requests += 1;
         let seq = state.requests;
-        // A question that is malformed (unknown types, or none) says 0, never
-        // a mask the picker would take for "anything".
+        // An app that gave no `types` at all asked for the portal's default,
+        // monitors, and the question says 1 (see `wire::asked_from`). One that
+        // is malformed (a `types` that is 0, holds unknown bits, or is not a
+        // number) says 0, never a mask the picker would take for "anything".
         let types = state
             .sessions
             .get(session_path)
@@ -1721,6 +1724,44 @@ mod tests {
             .unwrap();
         let rows = shared.pending_requests();
         assert_eq!(rows.last().map(|r| (r.10, r.11)), Some((0, 0)));
+    }
+
+    #[test]
+    fn a_request_with_no_types_says_monitors_and_a_zero_or_unknown_mask_says_none() {
+        let shared = shared();
+        // The `types` the app said (`None`: it did not say) and what the row
+        // of its request carries.
+        let cases: [(Option<u32>, u32); 9] = [
+            (None, SOURCE_MONITOR),
+            (Some(0), 0),
+            (Some(1), 1),
+            (Some(2), 2),
+            (Some(3), 3),
+            (Some(4), 4),
+            (Some(8), 0),
+            (Some(9), 0),
+            (Some(u32::MAX), 0),
+        ];
+        for (n, (said, row_types)) in cases.into_iter().enumerate() {
+            let session = format!("/s/{n}");
+            let handle = format!("/r/{n}");
+            open(&shared, &session, "org.example.Rec");
+            let mut options = HashMap::new();
+            if let Some(types) = said {
+                options.insert("types".to_string(), OwnedValue::from(types));
+            }
+            shared.plan_select(&session, "org.example.Rec", options);
+            shared
+                .add_pending(&handle, "org.example.Rec", &session)
+                .unwrap();
+            let rows = shared.pending_requests();
+            assert_eq!(
+                rows.last().map(|r| (r.10, r.11)),
+                Some((row_types, 0)),
+                "{said:?}"
+            );
+            shared.remove_pending(&handle);
+        }
     }
 
     /// What a test uses to see whether a waiting request was woken.

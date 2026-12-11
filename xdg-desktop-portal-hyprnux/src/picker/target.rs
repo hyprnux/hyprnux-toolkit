@@ -30,6 +30,21 @@ pub const TYPE_SCREEN: u32 = 1;
 pub const TYPE_WINDOW: u32 = 2;
 pub const TYPE_VIRTUAL: u32 = 4;
 
+/// The mask of source types an app asked for, as the launcher reads what the
+/// relay says. The relay gives 0 for a question whose `types` is not a usable
+/// mask; the portal's rule for an app that does not say is the default, the
+/// screen, and never "anything", so a 0 reads as [`TYPE_SCREEN`]. Any other
+/// mask is as the relay gave it. This is for a request the relay answered
+/// for: with no relay the launcher does not know what was asked, and
+/// [`validate`] is then given 0, which allows every kind.
+pub fn asked_types(from_the_relay: u32) -> u32 {
+    if from_the_relay == 0 {
+        TYPE_SCREEN
+    } else {
+        from_the_relay
+    }
+}
+
 /// A target longer than this is not one xdph's lists could produce.
 const MAX_TARGET_LEN: usize = 4096;
 
@@ -72,10 +87,11 @@ impl Target {
     }
 
     /// Whether an app that asked for `types` (a mask of the portal's source
-    /// types, 0 when unknown) may be given this. xdph announces a region and
-    /// a workspace as a virtual source, but they are screen content, which an
-    /// app that asked for monitors may be given too: either of those two bits
-    /// is enough. An app that asked for windows only gets neither.
+    /// types, 0 when the launcher does not know) may be given this. xdph
+    /// announces a region and a workspace as a virtual source, but they are
+    /// screen content, which an app that asked for monitors may be given too:
+    /// either of those two bits is enough. An app that asked for windows only
+    /// gets neither.
     fn is_wanted_by(&self, types: u32) -> bool {
         let wanted = match self {
             Target::Screen(_) => TYPE_SCREEN,
@@ -145,10 +161,12 @@ fn workspace(digits: &str, lists: &Lists) -> Option<Target> {
 /// inside a screen of the list, or `workspace:<id>` with an id on the
 /// workspace list, and no carriage return or line feed anywhere.
 ///
-/// `types` is what the app asked for (a mask of the portal's source types);
-/// 0 means unknown, which allows every kind. A region or a workspace is
-/// allowed when the app asked for monitors or for virtual sources, and never
-/// when it asked only for windows.
+/// `types` is what the app asked for (a mask of the portal's source types).
+/// The flow gives 0 only when no relay said what was asked: the launcher then
+/// does not know, and allows every kind, as xdph's own picker does. When the
+/// relay answered, the mask is [`asked_types`] of what it said, never 0. A
+/// region or a workspace is allowed when the app asked for monitors or for
+/// virtual sources, and never when it asked only for windows.
 pub fn validate(raw: &str, lists: &Lists, types: u32) -> Option<Target> {
     if raw.len() > MAX_TARGET_LEN || raw.contains(['\r', '\n']) {
         return None;
@@ -559,6 +577,46 @@ mod tests {
         // And a mask of bits the portal does not know has none of them.
         assert_eq!(validate(region, &lists, 8), None);
         assert_eq!(validate(workspace, &lists, 8), None);
+    }
+
+    #[test]
+    fn what_each_mask_the_relay_can_give_allows_and_a_zero_reads_as_monitors() {
+        let lists = lists();
+        let kinds = [
+            "screen:DP-2",
+            "window:42",
+            "region:DP-2@0,0,10,10",
+            "workspace:1",
+        ];
+        // The mask the relay gives, then whether a screen, a window, a region
+        // and a workspace may be chosen.
+        for (from_the_relay, allowed) in [
+            (0, [true, false, true, true]),
+            (TYPE_SCREEN, [true, false, true, true]),
+            (TYPE_WINDOW, [false, true, false, false]),
+            (TYPE_SCREEN | TYPE_WINDOW, [true, true, true, true]),
+            (TYPE_VIRTUAL, [false, false, true, true]),
+            (TYPE_SCREEN | TYPE_VIRTUAL, [true, false, true, true]),
+            (TYPE_WINDOW | TYPE_VIRTUAL, [false, true, true, true]),
+            (7, [true, true, true, true]),
+        ] {
+            let types = asked_types(from_the_relay);
+            assert_ne!(types, 0, "{from_the_relay}");
+            for (kind, allowed) in kinds.into_iter().zip(allowed) {
+                assert_eq!(
+                    validate(kind, &lists, types).is_some(),
+                    allowed,
+                    "{from_the_relay} {kind}"
+                );
+            }
+        }
+        assert_eq!(asked_types(0), TYPE_SCREEN);
+        assert_eq!(asked_types(6), 6);
+        // With no relay there is no mask to read: the launcher gives 0 and
+        // every kind is allowed.
+        for kind in kinds {
+            assert!(validate(kind, &lists, 0).is_some(), "{kind}");
+        }
     }
 
     #[test]

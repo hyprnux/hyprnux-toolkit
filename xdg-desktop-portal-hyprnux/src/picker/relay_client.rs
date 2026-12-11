@@ -20,6 +20,7 @@ use zbus::blocking::{Connection, Proxy};
 use zbus::proxy::MethodFlags;
 
 use crate::protocol::{App, Remembered};
+use crate::target::asked_types;
 
 pub const RELAY_NAME: &str = "org.freedesktop.impl.portal.desktop.hyprnux.ScreenCast";
 pub const RELAY_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -84,7 +85,8 @@ pub struct Info {
     /// Whether the person may be offered "remember" for this app.
     pub remember_allowed: bool,
     pub remembered: Option<Remembered>,
-    /// The source types the app asked for; 0 when the relay does not know.
+    /// The source types the app asked for, never 0: a 0 from the relay (a
+    /// question with no usable mask) reads as monitors, the portal's default.
     pub types: u32,
 }
 
@@ -132,7 +134,7 @@ pub fn the_one_waiting(rows: Vec<Row>) -> Option<Info> {
         app: App { name, icon },
         remember_allowed,
         remembered,
-        types,
+        types: asked_types(types),
     })
 }
 
@@ -277,6 +279,16 @@ mod tests {
         assert!(info.remember_allowed);
         assert_eq!(info.types, 3);
         assert_eq!(info.remembered, None);
+    }
+
+    #[test]
+    fn a_zero_from_the_relay_reads_as_monitors_and_any_other_mask_is_kept() {
+        for (from_the_relay, read) in [(0, 1), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (7, 7)] {
+            let mut waiting = row("A", 0, "r1");
+            waiting.10 = from_the_relay;
+            let info = the_one_waiting(vec![waiting]).unwrap();
+            assert_eq!(info.types, read, "{from_the_relay}");
+        }
     }
 
     #[test]

@@ -84,8 +84,9 @@ impl Control {
     /// `request` is the relay's own opaque name for the request (never the
     /// path of its bus handle), unique over the life of the relay, to give to
     /// `Answer`. `types` is the mask of the portal's source types the app
-    /// asked for (1 monitor, 2 window, 4 virtual), 0 for a request that was
-    /// malformed. `phase` is 0 for the request that is waiting for the user's
+    /// asked for (1 monitor, 2 window, 4 virtual; 1 too for an app that gave
+    /// no `types`, the portal's default), 0 for a request whose `types` was
+    /// not a mask (a 0, or unknown bits). `phase` is 0 for the request that is waiting for the user's
     /// choice (the backend's `SelectSources`, where xdph shows its picker), 1
     /// for a `Start` in progress and 2 for a `SelectSources` held back until
     /// the one before it has ended; no picker is for the last two. The relay

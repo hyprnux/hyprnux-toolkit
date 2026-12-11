@@ -19,7 +19,10 @@
 //!   and the screens it is shown on. `workspaces` is empty when xdph offered
 //!   none. `relay` says the person may be offered "remember" (the relay
 //!   answered, and keeps a preference for this app). `types` is the mask of
-//!   the portal's source types the app asked for, 0 when unknown.
+//!   the portal's source types the app asked for. It is 0 only when no relay
+//!   said (the launcher does not know, and allows every kind); when the relay
+//!   answered it is never 0: an app that gave no `types` asks for the
+//!   default, monitors (1), and a 0 from the relay reads as 1.
 //!   `REMEMBERED` is what the relay keeps for the app, one of
 //!   `{"kind":"screen","id":S,"windowClass":""}`,
 //!   `{"kind":"window","id":"","windowClass":S}`,

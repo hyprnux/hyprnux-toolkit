@@ -291,9 +291,13 @@ No reply carries restore data or a token: the relay does not keep any on disk
 and never hands out the one in memory.
 
 **`types` and `phase`.** `types` is the portal's mask of the source types the
-app asked for in `SelectSources` (1 monitor, 2 window, 4 virtual); it is 0 when
-the question is malformed (unknown bits, or none), never a mask that could read
-as "anything". `phase` says which call the row is: 0, `SelectSources`, which is
+app asked for in `SelectSources` (1 monitor, 2 window, 4 virtual). An app that
+gives no `types` at all asks for the portal's default, monitors, so its row
+says 1 and what it is given is kept as for a question of 1. The row says 0
+only for a question whose `types` is there and is not a mask (a 0, or a mask
+with a bit the portal does not know), which never matches a grant and is
+never a mask that could read as "anything". `phase` says which call the row
+is: 0, `SelectSources`, which is
 where xdph shows its picker, so a request waiting for the user's choice; 1,
 `Start`, the choice is made and the backend is starting the capture, so no
 picker is up for it; 2, a `SelectSources` held back until the one before it has
@@ -682,7 +686,11 @@ screen whose geometry did not read, which takes no region). A workspace carries
 its `id`, which is good for this request only (the name is what stays the same
 from one request to the next), and the names of the screens it is shown on.
 `workspaces` is empty, and not absent, when xdph gave none. `tokenDefault` is
-`--allow-token`. `types` is 0 when the relay did not say.
+`--allow-token`. `types` is the mask the app asked for, never 0 once the relay
+answered (a 0 from the relay is sent as 1, see **The `types` mask** below); it
+is 0 only when no relay said what was asked. The launcher never sends a 0 for
+a request the relay answered; a shell that meets `types` 0 with `relay` true
+should read it as 1 too, the same rule.
 
 **The choice is validated.** The target is not trusted. It must hold no CR or
 LF and be no more than 4096 bytes, and be one of:
@@ -703,13 +711,26 @@ and nothing else. What is printed for xdph is not the shell's text but a line
 built again from the values that were read: `region:<screen>@x,y,w,h` and
 `workspace-id:<id>`. A target that is not valid prints nothing.
 
-**Which kinds an app may be given** follows the types it asked for (`types`, 0
-when unknown, which allows all): a screen needs the monitor type (1), a window
-the window type (2), and a region or a workspace the monitor type (1) or the
-virtual type (4), since xdph announces both as a virtual source and they are
-screen content, which an app that asked for monitors may be given too. An app
-that asked for windows only gets neither a screen, a region nor a workspace,
-and one that asked for monitors only does not get a window.
+**The `types` mask.** An app that gives no `types` in `SelectSources` asks for
+the portal's default, which is monitors (1), not "anything". The relay lists
+such a request with `types` 1 and keeps what it is given as it keeps it for a
+question of 1. A `types` that is there and is 0, or holds a bit the portal does
+not know, is not a mask: the relay lists it as 0 and never matches or keeps
+anything for it. The launcher reads what the relay lists, and a 0 reads as 1:
+monitors, never "anything". So, once the relay has answered, the launcher's
+mask is never 0, and it is the mask it sends to the shell as `types`. When
+there is no relay (absent, refused, no word in time, or no request waiting for
+a choice) the launcher does not know what the app asked: it sends `types` 0
+and allows every kind on the lists, as xdph's own picker does.
+
+**Which kinds an app may be given** follows that mask: a screen needs the
+monitor type (1), a window the window type (2), and a region or a workspace the
+monitor type (1) or the virtual type (4), since xdph announces both as a
+virtual source and they are screen content, which an app that asked for
+monitors may be given too. An app that asked for windows only gets neither a
+screen, a region nor a workspace, and one that asked for monitors only (or
+for the default, or with a 0) does not get a window. With no relay (mask
+unknown, 0) every kind is allowed.
 
 `Answer` is called first (the value is `remember` of the choice and whether the
 relay said it may be kept); the line is `[SELECTION]r/<target>` only if it
@@ -767,13 +788,16 @@ timeouts, in milliseconds).
 - **A workspace id in the preference.** Not kept: xdph numbers the workspaces
   of one picker request and the number means nothing the next time. The name
   is what a user can recognize, and what the picker preselects by.
-- **A virtual source as an answer to a question with no type.** A question
-  whose types are 0 is also what a malformed one reads as, and a malformed
-  question must never match a grant; so a region or a workspace answers a
-  question for monitors or virtual sources, and a question with no type is
-  answered by nothing and remembers nothing. (The launcher, by contrast, reads
-  "unknown types" as "any kind", since it only checks what the shell chose
-  against the lists it was given.)
+- **A virtual source as an answer to a question whose `types` is 0.** A `types`
+  of 0 is not a mask, it is also what a malformed question reads as, and a
+  malformed question must never match a grant; so a region or a workspace
+  answers a question for monitors or virtual sources, and a question whose
+  `types` is 0 is answered by nothing and remembers nothing. This is not a
+  question that gave no `types`: that one asks for the default, monitors, and
+  is answered and remembered as a question of 1. (The launcher reads a 0 from
+  the relay as 1, monitors, and allows every kind only when there is no relay
+  to say what was asked: it only checks what the shell chose against the
+  lists it was given.)
 - **Erasing a preference when no restore data came back.** Not taken: the
   absence of restore data does not say the user declined (the launcher prints
   no `r` flag when its `Answer` was refused or the relay was out of reach, and
