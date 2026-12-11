@@ -30,7 +30,10 @@
 //!   PipeWire node ids and the app opens them itself.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -207,6 +210,12 @@ impl SessionRec {
 /// Which call of a request in progress the relay is forwarding, so that a
 /// picker can tell the one that is waiting for the user's choice from the
 /// others.
+///
+/// The relay hands the backend one `SelectSources` at a time (a picker is
+/// bound to the request in its [`Phase::Choice`], and a launcher has no way to
+/// tell which request the backend is serving but that one): a request whose
+/// turn has not come is [`Phase::Queued`]. So at most one request is ever in
+/// `Choice`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     /// `SelectSources`: where xdph shows its picker, so the request that is
@@ -214,14 +223,18 @@ pub enum Phase {
     Choice,
     /// `Start`: the choice is made, the backend is starting the capture.
     Start,
+    /// `SelectSources` held back until the one before it has ended.
+    Queued,
 }
 
 impl Phase {
-    /// The number `PendingRequests` says: 0 for the choice, 1 for `Start`.
+    /// The number `PendingRequests` says: 0 for the choice, 1 for `Start`, 2
+    /// for a request that waits for its turn.
     pub fn code(self) -> u32 {
         match self {
             Phase::Choice => 0,
             Phase::Start => 1,
+            Phase::Queued => 2,
         }
     }
 }
@@ -237,6 +250,9 @@ struct Pending {
     /// The source types the app asked for (0 when the request was malformed).
     types: u32,
     phase: Phase,
+    /// The app (or the frontend for it) closed the request while it waited
+    /// for its turn: it is never handed to the backend.
+    cancelled: bool,
 }
 
 impl Pending {
@@ -260,6 +276,81 @@ struct State {
     pending: HashMap<String, Pending>,
     /// The number of requests registered so far.
     requests: u64,
+    /// The handle of the `SelectSources` that is with the backend, the only
+    /// one at a time. Taken when a request is registered with nobody ahead of
+    /// it or when the one before it ends, given up when that request leaves
+    /// `pending`, however it leaves.
+    turn: Option<String>,
+    /// What wakes each request that waits for its turn, by handle. Used when
+    /// the turn comes, or the request is cancelled: nothing polls, nothing is
+    /// timed.
+    wakers: HashMap<String, Waker>,
+}
+
+/// Hands the turn to the oldest queued request that is not cancelled, when
+/// nobody has it. Returns what wakes that request, if it was already waiting.
+/// The caller wakes it once it has let go of the state.
+fn advance_turn(state: &mut State) -> Option<Waker> {
+    if state.turn.is_some() {
+        return None;
+    }
+    let next = state
+        .pending
+        .iter()
+        .filter(|(_, p)| p.phase == Phase::Queued && !p.cancelled)
+        .min_by_key(|(_, p)| p.seq)
+        .map(|(handle, _)| handle.clone())?;
+    if let Some(p) = state.pending.get_mut(&next) {
+        p.phase = Phase::Choice;
+    }
+    state.turn = Some(next.clone());
+    state.wakers.remove(&next)
+}
+
+/// Waits for the turn of one request (see [`Shared::add_pending`]): `true`
+/// once it has it, `false` when the request was cancelled or forgotten while
+/// it waited.
+struct Turn<'a> {
+    shared: &'a Shared,
+    handle: &'a str,
+}
+
+impl Future for Turn<'_> {
+    type Output = bool;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<bool> {
+        let mut guard = self.shared.state();
+        let state: &mut State = &mut guard;
+        let done = match state.pending.get(self.handle) {
+            None => Some(false),
+            Some(p) if p.cancelled => Some(false),
+            Some(p) if p.phase != Phase::Queued => Some(true),
+            Some(_) => None,
+        };
+        match done {
+            Some(has_it) => Poll::Ready(has_it),
+            None => {
+                state
+                    .wakers
+                    .insert(self.handle.to_string(), cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+/// A request registered with [`Shared::add_pending`], taken off the list (and
+/// its turn handed on) when this goes: at the end of the call, on an error, or
+/// when the call is dropped before it ends.
+struct PendingGuard<'a> {
+    shared: &'a Shared,
+    handle: String,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        self.shared.remove_pending(&self.handle);
+    }
 }
 
 /// Everything the interface objects and the signal thread share.
@@ -368,32 +459,50 @@ impl Shared {
     /// says which sessions and requests went. A gesture has no owner of its
     /// own, but whoever it belongs to has just gone, and a few seconds of
     /// memory are not worth keeping for a frontend that is not there.
+    ///
+    /// A request of its own that waits for its turn is woken to find itself
+    /// forgotten, and the turn it or a request in progress held goes to the
+    /// next one in line.
     fn drop_owner(&self, owner: &str) -> Dropped {
-        let mut state = self.state();
-        let mut sessions = Vec::new();
-        let mut apps = Vec::new();
-        state.sessions.retain(|path, rec| {
-            let mine = rec.owner == owner;
-            if mine {
-                sessions.push(path.clone());
-                apps.push(rec.app_id.clone());
+        let mut woken = Vec::new();
+        let dropped = {
+            let mut state = self.state();
+            let mut sessions = Vec::new();
+            let mut apps = Vec::new();
+            state.sessions.retain(|path, rec| {
+                let mine = rec.owner == owner;
+                if mine {
+                    sessions.push(path.clone());
+                    apps.push(rec.app_id.clone());
+                }
+                !mine
+            });
+            let mut requests = Vec::new();
+            state.pending.retain(|handle, pending| {
+                let mine = sessions.contains(&pending.session);
+                if mine {
+                    requests.push(handle.clone());
+                }
+                !mine
+            });
+            for handle in &requests {
+                woken.extend(state.wakers.remove(handle));
+                if state.turn.as_deref() == Some(handle.as_str()) {
+                    state.turn = None;
+                }
             }
-            !mine
-        });
-        let mut requests = Vec::new();
-        state.pending.retain(|handle, pending| {
-            let mine = sessions.contains(&pending.session);
-            if mine {
-                requests.push(handle.clone());
+            woken.extend(advance_turn(&mut state));
+            for app in &apps {
+                state.kept.forget_gesture(app);
             }
-            !mine
-        });
-        for app in &apps {
-            state.kept.forget_gesture(app);
+            sessions.sort();
+            requests.sort();
+            Dropped { sessions, requests }
+        };
+        for waker in woken {
+            waker.wake();
         }
-        sessions.sort();
-        requests.sort();
-        Dropped { sessions, requests }
+        dropped
     }
 
     // -- the decision --
@@ -535,13 +644,43 @@ impl Shared {
     /// `session_path`, may be showing a picker for `app_id`: the request is
     /// waiting for the user's choice. A replayed request shows none: callers
     /// do not register it.
+    ///
+    /// The backend is handed one such request at a time. This one is in
+    /// [`Phase::Choice`] at once when nobody is ahead of it, and
+    /// [`Phase::Queued`] otherwise, until the requests ahead have left the
+    /// list (see [`Shared::remove_pending`]). The caller waits for its turn
+    /// with [`Turn`] before it calls the backend.
     fn add_pending(
         &self,
         handle: &str,
         app_id: &str,
         session_path: &str,
     ) -> Result<(), RelayError> {
-        self.register(handle, app_id, session_path, Phase::Choice)
+        self.register(handle, app_id, session_path, Phase::Queued)?;
+        let woken = advance_turn(&mut self.state());
+        if let Some(waker) = woken {
+            waker.wake();
+        }
+        Ok(())
+    }
+
+    /// The request at `handle` was closed while it waited for its turn: it is
+    /// never handed to the backend, and is woken to say so. Returns whether it
+    /// was waiting; nothing happens for a request that has its turn (the
+    /// backend is told to close it) or that is not waiting for one.
+    fn cancel_queued(&self, handle: &str) -> bool {
+        let woken = {
+            let mut state = self.state();
+            match state.pending.get_mut(handle) {
+                Some(p) if p.phase == Phase::Queued => p.cancelled = true,
+                _ => return false,
+            }
+            state.wakers.remove(handle)
+        };
+        if let Some(waker) = woken {
+            waker.wake();
+        }
+        true
     }
 
     /// Note that the `Start` at `handle`, of the session at `session_path`, is
@@ -567,6 +706,11 @@ impl Shared {
         if state.pending.len() >= MAX_PENDING {
             return Err(RelayError::local("LimitsExceeded", "too many requests"));
         }
+        // A handle already listed is a request in progress: listing another
+        // under it would replace that row, and the turn it may hold with it.
+        if state.pending.contains_key(handle) {
+            return Err(RelayError::invalid_args("the request path is in use"));
+        }
         state.requests += 1;
         let seq = state.requests;
         // A question that is malformed (unknown types, or none) says 0, never
@@ -584,13 +728,28 @@ impl Shared {
                 seq,
                 types,
                 phase,
+                cancelled: false,
             },
         );
         Ok(())
     }
 
+    /// The request at `handle` is over, or forgotten. The turn it had, if it
+    /// had it, goes to the next request in line. Nothing for a handle that is
+    /// not listed.
     fn remove_pending(&self, handle: &str) {
-        self.state().pending.remove(handle);
+        let woken = {
+            let mut state = self.state();
+            state.pending.remove(handle);
+            state.wakers.remove(handle);
+            if state.turn.as_deref() == Some(handle) {
+                state.turn = None;
+            }
+            advance_turn(&mut state)
+        };
+        if let Some(waker) = woken {
+            waker.wake();
+        }
     }
 
     /// What a picker of ours says the user chose for "remember", for the
@@ -601,14 +760,19 @@ impl Shared {
     /// [`Origin::Answered`].
     pub fn answer(&self, request: &str, remember: bool) -> Result<(), RelayError> {
         let mut state = self.state();
-        let Some(session) = state
+        let Some((session, phase)) = state
             .pending
             .values()
             .find(|p| p.id() == request)
-            .map(|p| p.session.clone())
+            .map(|p| (p.session.clone(), p.phase))
         else {
             return Err(RelayError::invalid_args("no such request"));
         };
+        // A request that waits for its turn is not being asked yet: no picker
+        // is up for it, so nobody has a choice to report for it.
+        if phase == Phase::Queued {
+            return Err(RelayError::failed("this request is not being asked yet"));
+        }
         match state.sessions.get_mut(&session) {
             Some(rec) if rec.answer.is_some() => {
                 Err(RelayError::failed("this request was already answered"))
@@ -857,6 +1021,7 @@ fn reply_of(result: zbus::Result<Message>) -> Result<Reply, RelayError> {
 
 async fn export_request(
     connection: &Connection,
+    shared: &Arc<Shared>,
     handle: &str,
     owner: &str,
 ) -> Result<(), RelayError> {
@@ -867,6 +1032,7 @@ async fn export_request(
             RequestObj {
                 owner: owner.to_string(),
                 handle: handle.to_string(),
+                shared: shared.clone(),
             },
         )
         .await
@@ -941,7 +1107,7 @@ impl ScreenCastRelay {
             session_path,
             SessionRec::new(sender.clone(), app_id.to_string()),
         )?;
-        if let Err(e) = export_request(connection, handle.as_str(), &sender).await {
+        if let Err(e) = export_request(connection, &self.shared, handle.as_str(), &sender).await {
             self.shared.drop_session(session_path);
             return Err(e);
         }
@@ -1006,33 +1172,54 @@ impl ScreenCastRelay {
             .shared
             .plan_select(session_handle.as_str(), app_id, options);
         // A picker may show while the backend answers this call (xdph asks
-        // here, at `SelectSources`), unless the choice is replayed.
+        // here, at `SelectSources`), unless the choice is replayed. A replayed
+        // request shows no picker, so it is neither listed nor queued: it goes
+        // to the backend at once.
         let waiting = origin != Origin::Replay;
         if waiting {
             self.shared
                 .add_pending(handle.as_str(), app_id, session_handle.as_str())?;
         }
-        let result = match export_request(connection, handle.as_str(), &sender).await {
+        // Off the list, and its turn handed on, however this call ends.
+        let listed = waiting.then(|| PendingGuard {
+            shared: &self.shared,
+            handle: handle.to_string(),
+        });
+        let result = match export_request(connection, &self.shared, handle.as_str(), &sender).await
+        {
             Err(e) => Err(e),
             Ok(()) => {
-                let answer = without_token(reply_of(
-                    connection
-                        .call_method(
-                            Some(UPSTREAM),
-                            OBJECT_PATH,
-                            Some(SCREENCAST_INTERFACE),
-                            "SelectSources",
-                            &(&handle, &session_handle, app_id, &options),
-                        )
-                        .await,
-                ));
+                // One `SelectSources` is with the backend at a time: this one
+                // waits here for the ones before it. The request object is
+                // exported already, so a `Close` reaches it while it waits.
+                let has_turn = !waiting
+                    || Turn {
+                        shared: &self.shared,
+                        handle: handle.as_str(),
+                    }
+                    .await;
+                let answer = if has_turn {
+                    without_token(reply_of(
+                        connection
+                            .call_method(
+                                Some(UPSTREAM),
+                                OBJECT_PATH,
+                                Some(SCREENCAST_INTERFACE),
+                                "SelectSources",
+                                &(&handle, &session_handle, app_id, &options),
+                            )
+                            .await,
+                    ))
+                } else {
+                    // Closed (or its frontend gone) before its turn: the backend
+                    // never saw it, and it is answered as a cancelled one is.
+                    Ok((1, HashMap::new()))
+                };
                 unexport_request(connection, handle.as_str()).await;
                 answer
             }
         };
-        if waiting {
-            self.shared.remove_pending(handle.as_str());
-        }
+        drop(listed);
         self.shared.finish_select(session_handle.as_str(), &result);
         result
     }
@@ -1070,7 +1257,8 @@ impl ScreenCastRelay {
                 return self.shared.finish_start(session_handle.as_str(), Err(e));
             }
         }
-        let result = match export_request(connection, handle.as_str(), &sender).await {
+        let result = match export_request(connection, &self.shared, handle.as_str(), &sender).await
+        {
             Err(e) => Err(e),
             Ok(()) => {
                 let answer = reply_of(
@@ -1101,6 +1289,7 @@ impl ScreenCastRelay {
 pub struct RequestObj {
     owner: String,
     handle: String,
+    shared: Arc<Shared>,
 }
 
 #[interface(name = "org.freedesktop.impl.portal.Request")]
@@ -1112,6 +1301,11 @@ impl RequestObj {
     ) -> Result<(), RelayError> {
         if sender_of(&header)? != self.owner {
             return Err(RelayError::access_denied("not your request"));
+        }
+        // A request still waiting for its turn is not with the backend yet:
+        // it is cancelled here, and the backend has nothing to close.
+        if self.shared.cancel_queued(&self.handle) {
+            return Ok(());
         }
         let _ = connection
             .call_method(
@@ -1490,26 +1684,253 @@ mod tests {
             .add_pending_start("/r/3", "org.example.Rec", "/s/3")
             .unwrap();
         let rows = shared.pending_requests();
+        // The backend has one `SelectSources` at a time: the second waits its
+        // turn (phase 2).
         assert_eq!(
             rows.iter().map(|r| (r.10, r.11)).collect::<Vec<_>>(),
             vec![
                 (SOURCE_MONITOR | SOURCE_WINDOW, 0),
-                (SOURCE_WINDOW, 0),
+                (SOURCE_WINDOW, 2),
                 (0, 1)
             ]
         );
         // Numbers the pickers rely on.
-        assert_eq!((Phase::Choice.code(), Phase::Start.code()), (0, 1));
+        assert_eq!(
+            (
+                Phase::Choice.code(),
+                Phase::Start.code(),
+                Phase::Queued.code()
+            ),
+            (0, 1, 2)
+        );
         // A malformed question reads as no types at all, never as "any".
         let mut options = HashMap::new();
         options.insert("types".to_string(), OwnedValue::from(8u32));
         shared.plan_select("/s/3", "org.example.Rec", options);
         shared.remove_pending("/r/1");
+        shared.remove_pending("/r/2");
         shared
             .add_pending("/r/4", "org.example.Rec", "/s/3")
             .unwrap();
         let rows = shared.pending_requests();
         assert_eq!(rows.last().map(|r| (r.10, r.11)), Some((0, 0)));
+    }
+
+    /// What a test uses to see whether a waiting request was woken.
+    #[derive(Default)]
+    struct Raised(std::sync::atomic::AtomicBool);
+
+    impl std::task::Wake for Raised {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl Raised {
+        fn is_up(&self) -> bool {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    fn fresh() -> Arc<Raised> {
+        Arc::new(Raised::default())
+    }
+
+    /// One poll of the turn of `handle`, with a waker that raises `raised`.
+    fn poll_turn(shared: &Shared, handle: &str, raised: &Arc<Raised>) -> Poll<bool> {
+        let waker = Waker::from(raised.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut turn = Turn { shared, handle };
+        Pin::new(&mut turn).poll(&mut cx)
+    }
+
+    /// Session `i` of app `i`, and its request `i`, registered.
+    fn enqueue(shared: &Shared, i: u32) {
+        open(shared, &format!("/s/{i}"), &format!("org.example.App{i}"));
+        shared
+            .add_pending(
+                &format!("/r/{i}"),
+                &format!("org.example.App{i}"),
+                &format!("/s/{i}"),
+            )
+            .unwrap();
+    }
+
+    /// The phase of each request listed, the oldest first.
+    fn phases(shared: &Shared) -> Vec<u32> {
+        shared.pending_requests().iter().map(|r| r.11).collect()
+    }
+
+    #[test]
+    fn one_request_at_a_time_is_with_the_backend_and_the_others_queue_in_order() {
+        let shared = shared();
+        for i in 1..=3 {
+            enqueue(&shared, i);
+        }
+        // The first is the one the backend serves; the others wait, and no
+        // two are ever in the choice phase.
+        assert_eq!(phases(&shared), vec![0, 2, 2]);
+        // A handle that is listed is not listed again: that would replace the
+        // row (and the turn it holds).
+        for handle in ["/r/1", "/r/2"] {
+            let error = shared
+                .add_pending(handle, "org.example.App1", "/s/1")
+                .unwrap_err();
+            assert_eq!(error.name, "org.freedesktop.DBus.Error.InvalidArgs");
+        }
+        assert_eq!(phases(&shared), vec![0, 2, 2]);
+        let (second, third) = (fresh(), fresh());
+        assert_eq!(poll_turn(&shared, "/r/1", &fresh()), Poll::Ready(true));
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Pending);
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
+        // The first ends: the second, and only the second, is woken.
+        shared.remove_pending("/r/1");
+        assert!(second.is_up());
+        assert!(!third.is_up());
+        assert_eq!(phases(&shared), vec![0, 2]);
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Ready(true));
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
+        shared.remove_pending("/r/2");
+        assert!(third.is_up());
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Ready(true));
+        assert_eq!(phases(&shared), vec![0]);
+        // A request that arrives while one is with the backend waits; one
+        // that arrives when nobody is ahead does not.
+        enqueue(&shared, 4);
+        assert_eq!(phases(&shared), vec![0, 2]);
+        shared.remove_pending("/r/3");
+        shared.remove_pending("/r/4");
+        enqueue(&shared, 5);
+        assert_eq!(phases(&shared), vec![0]);
+    }
+
+    #[test]
+    fn a_request_closed_while_it_waits_never_gets_the_turn_and_holds_nobody_up() {
+        let shared = shared();
+        for i in 1..=3 {
+            enqueue(&shared, i);
+        }
+        let (second, third) = (fresh(), fresh());
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Pending);
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
+        // The second is closed: it is woken to learn it is cancelled, and the
+        // first still has the turn.
+        assert!(shared.cancel_queued("/r/2"));
+        assert!(second.is_up());
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Ready(false));
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
+        // The first ends before the cancelled one has been taken off the
+        // list: the turn skips it.
+        shared.remove_pending("/r/1");
+        assert!(third.is_up());
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Ready(true));
+        shared.remove_pending("/r/2");
+        assert_eq!(phases(&shared), vec![0]);
+        // Closing a request that has the turn, one that is gone or one that
+        // never was changes nothing here.
+        assert!(!shared.cancel_queued("/r/3"));
+        assert!(!shared.cancel_queued("/r/1"));
+        assert!(!shared.cancel_queued("/r/nothing"));
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Ready(true));
+    }
+
+    #[test]
+    fn a_request_that_is_dropped_hands_its_turn_on() {
+        let shared = shared();
+        for i in 1..=2 {
+            enqueue(&shared, i);
+        }
+        let second = fresh();
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Pending);
+        // The call of the first is dropped: the guard is what goes.
+        drop(PendingGuard {
+            shared: &shared,
+            handle: "/r/1".to_string(),
+        });
+        assert!(second.is_up());
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Ready(true));
+        // Taking a handle off twice, or one that was never there, is harmless.
+        shared.remove_pending("/r/1");
+        shared.remove_pending("/r/9");
+        assert_eq!(phases(&shared), vec![0]);
+    }
+
+    #[test]
+    fn a_frontend_that_goes_frees_the_queue_for_the_others() {
+        let shared = shared();
+        // Requests 1 and 3 are the frontend `:1.1`'s, request 2 belongs to
+        // another connection.
+        open(&shared, "/s/1", "org.example.App1");
+        shared
+            .open_session(
+                "/s/2",
+                SessionRec::new(":1.2".to_string(), "org.example.App2".to_string()),
+            )
+            .unwrap();
+        open(&shared, "/s/3", "org.example.App3");
+        for i in 1..=3 {
+            shared
+                .add_pending(
+                    &format!("/r/{i}"),
+                    &format!("org.example.App{i}"),
+                    &format!("/s/{i}"),
+                )
+                .unwrap();
+        }
+        let (second, third) = (fresh(), fresh());
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Pending);
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
+        let dropped = shared.drop_owner(":1.1");
+        assert_eq!(
+            dropped.requests,
+            vec!["/r/1".to_string(), "/r/3".to_string()]
+        );
+        // The turn goes to the request that is left, and the one that went is
+        // woken to find itself forgotten.
+        assert!(second.is_up());
+        assert!(third.is_up());
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Ready(true));
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Ready(false));
+        assert_eq!(phases(&shared), vec![0]);
+    }
+
+    #[test]
+    fn a_request_that_waits_for_its_turn_cannot_be_answered_until_it_has_it() {
+        let shared = shared();
+        for i in 1..=2 {
+            enqueue(&shared, i);
+        }
+        let rows = shared.pending_requests();
+        let (first, second) = (rows[0].9.clone(), rows[1].9.clone());
+        let error = shared.answer(&second, true).unwrap_err();
+        assert_eq!(error.name, "org.freedesktop.DBus.Error.Failed");
+        assert_eq!(
+            error.description.as_deref(),
+            Some("this request is not being asked yet")
+        );
+        assert_eq!(shared.state().sessions["/s/2"].answer, None);
+        // The one the backend serves can be answered, and once the turn has
+        // gone to the second, so can it.
+        shared.answer(&first, false).unwrap();
+        shared.remove_pending("/r/1");
+        shared.answer(&second, true).unwrap();
+        assert_eq!(shared.state().sessions["/s/2"].answer, Some(true));
+    }
+
+    #[test]
+    fn a_start_in_progress_neither_takes_the_turn_nor_waits_for_it() {
+        let shared = shared();
+        open(&shared, "/s/1", "org.example.App1");
+        open(&shared, "/s/2", "org.example.App2");
+        shared
+            .add_pending_start("/r/1", "org.example.App1", "/s/1")
+            .unwrap();
+        shared
+            .add_pending("/r/2", "org.example.App2", "/s/2")
+            .unwrap();
+        assert_eq!(phases(&shared), vec![1, 0]);
+        shared.remove_pending("/r/1");
+        assert_eq!(phases(&shared), vec![0]);
     }
 
     #[test]

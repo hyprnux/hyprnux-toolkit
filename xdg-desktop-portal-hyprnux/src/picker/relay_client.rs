@@ -59,10 +59,22 @@ pub struct Info {
     pub types: u32,
 }
 
-/// The request a picker is for: the oldest one that waits for a choice. A
-/// `Start` in progress is not one, and neither is anything a newer relay
-/// shows with a phase this client does not know.
-pub fn oldest_waiting(rows: Vec<Row>) -> Option<Info> {
+/// The request a picker is for: the one that waits for a choice. The relay
+/// hands the backend one `SelectSources` at a time, so there is one, and the
+/// picker xdph runs is for it; the requests behind it are queued (phase 2),
+/// not waiting for a choice. A `Start` in progress is not one either, nor is
+/// anything a newer relay shows with a phase this client does not know.
+///
+/// When two or more wait for a choice (a relay that does not queue), nothing
+/// says which one xdph is serving, and taking one would put another app's name
+/// and preference on the card and the answer on the wrong request: none is
+/// taken, and the picker goes on without an app.
+pub fn the_one_waiting(rows: Vec<Row>) -> Option<Info> {
+    let mut waiting = rows.into_iter().filter(|row| row.11 == PHASE_CHOICE);
+    let row = waiting.next()?;
+    if waiting.next().is_some() {
+        return None;
+    }
     let (
         _app_id,
         name,
@@ -76,7 +88,7 @@ pub fn oldest_waiting(rows: Vec<Row>) -> Option<Info> {
         request,
         types,
         _phase,
-    ) = rows.into_iter().find(|row| row.11 == PHASE_CHOICE)?;
+    ) = row;
     let remembered = match kind {
         1 if !output.is_empty() => Some(Remembered {
             kind: "screen",
@@ -222,13 +234,13 @@ mod tests {
     }
 
     #[test]
-    fn the_oldest_request_that_waits_for_a_choice_is_the_one() {
+    fn the_request_that_waits_for_a_choice_is_the_one_and_the_queued_are_not() {
         let rows = vec![
             row("Started", 1, "r1"),
             row("First", 0, "r2"),
-            row("Second", 0, "r3"),
+            row("Queued", 2, "r3"),
         ];
-        let info = oldest_waiting(rows).unwrap();
+        let info = the_one_waiting(rows).unwrap();
         assert_eq!(info.request, "r2");
         assert_eq!(
             info.app,
@@ -243,14 +255,31 @@ mod tests {
     }
 
     #[test]
-    fn no_request_waits_when_there_is_none_or_all_are_started() {
-        assert_eq!(oldest_waiting(Vec::new()), None);
+    fn with_two_requests_in_the_choice_phase_none_is_taken() {
+        // A relay that does not queue: nothing says which one xdph serves.
+        let rows = vec![row("First", 0, "r1"), row("Second", 0, "r2")];
+        assert_eq!(the_one_waiting(rows), None);
+        let rows = vec![
+            row("Started", 1, "r1"),
+            row("First", 0, "r2"),
+            row("Second", 0, "r3"),
+        ];
+        assert_eq!(the_one_waiting(rows), None);
+    }
+
+    #[test]
+    fn no_request_waits_when_there_is_none_or_all_are_started_or_queued() {
+        assert_eq!(the_one_waiting(Vec::new()), None);
         assert_eq!(
-            oldest_waiting(vec![row("A", 1, "r1"), row("B", 1, "r2")]),
+            the_one_waiting(vec![row("A", 1, "r1"), row("B", 1, "r2")]),
+            None
+        );
+        assert_eq!(
+            the_one_waiting(vec![row("A", 2, "r1"), row("B", 2, "r2")]),
             None
         );
         // A phase this client does not know is not a request that waits.
-        assert_eq!(oldest_waiting(vec![row("A", 7, "r1")]), None);
+        assert_eq!(the_one_waiting(vec![row("A", 7, "r1")]), None);
     }
 
     #[test]
@@ -259,7 +288,7 @@ mod tests {
         screen.4 = 1;
         screen.5 = "DP-2".to_string();
         assert_eq!(
-            oldest_waiting(vec![screen.clone()]).unwrap().remembered,
+            the_one_waiting(vec![screen.clone()]).unwrap().remembered,
             Some(Remembered {
                 kind: "screen",
                 id: "DP-2".to_string(),
@@ -270,7 +299,7 @@ mod tests {
         window.4 = 2;
         window.6 = "firefox".to_string();
         assert_eq!(
-            oldest_waiting(vec![window.clone()]).unwrap().remembered,
+            the_one_waiting(vec![window.clone()]).unwrap().remembered,
             Some(Remembered {
                 kind: "window",
                 id: String::new(),
@@ -284,7 +313,7 @@ mod tests {
         odd.4 = 9;
         odd.5 = "DP-2".to_string();
         for row in [screen, window, odd] {
-            assert_eq!(oldest_waiting(vec![row]).unwrap().remembered, None);
+            assert_eq!(the_one_waiting(vec![row]).unwrap().remembered, None);
         }
     }
 
@@ -292,6 +321,6 @@ mod tests {
     fn an_app_the_relay_keeps_nothing_for_is_not_offered_remember() {
         let mut no = row("A", 0, "r1");
         no.3 = false;
-        assert!(!oldest_waiting(vec![no]).unwrap().remember_allowed);
+        assert!(!the_one_waiting(vec![no]).unwrap().remember_allowed);
     }
 }

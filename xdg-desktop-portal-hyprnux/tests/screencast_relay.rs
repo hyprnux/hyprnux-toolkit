@@ -187,6 +187,9 @@ struct Backend {
     held: Arc<Mutex<bool>>,
     /// While set, `SelectSources` waits: where xdph shows its picker.
     held_select: Arc<Mutex<bool>>,
+    /// The request handles whose `SelectSources` waits, whatever `held_select`
+    /// says: one request held while another goes through.
+    held_handles: Arc<Mutex<Vec<String>>>,
     fail_create: Arc<Mutex<bool>>,
     /// While set, the answers to `CreateSession` and `SelectSources` carry
     /// restore data and a persistence mode (a backend that does what no real
@@ -348,7 +351,12 @@ impl Backend {
     ) -> zbus::fdo::Result<Reply> {
         self.record("SelectSources", &handle, &session_handle, app_id, &options);
         let deadline = Instant::now() + Duration::from_secs(30);
-        while *self.held_select.lock().unwrap() && Instant::now() < deadline {
+        loop {
+            let held = *self.held_select.lock().unwrap()
+                || self.held_handles.lock().unwrap().iter().any(|h| h == handle.as_str());
+            if !held || Instant::now() >= deadline {
+                break;
+            }
             YieldNow(false).await;
         }
         Ok((0, self.token_answer()))
@@ -540,6 +548,7 @@ struct Fixture {
     mode: Arc<Mutex<StartMode>>,
     held: Arc<Mutex<bool>>,
     held_select: Arc<Mutex<bool>>,
+    held_handles: Arc<Mutex<Vec<String>>>,
     fail_create: Arc<Mutex<bool>>,
     leak: Arc<Mutex<bool>>,
     /// How the relay is started, now and after a restart.
@@ -617,6 +626,7 @@ impl Fixture {
         }));
         let held = Arc::new(Mutex::new(false));
         let held_select = Arc::new(Mutex::new(false));
+        let held_handles = Arc::new(Mutex::new(Vec::new()));
         let fail_create = Arc::new(Mutex::new(false));
         let leak = Arc::new(Mutex::new(false));
         let backend = options.backend.then(|| {
@@ -631,6 +641,7 @@ impl Fixture {
                         mode: mode.clone(),
                         held: held.clone(),
                         held_select: held_select.clone(),
+                        held_handles: held_handles.clone(),
                         fail_create: fail_create.clone(),
                         leak: leak.clone(),
                     },
@@ -732,6 +743,7 @@ impl Fixture {
             mode,
             held,
             held_select,
+            held_handles,
             fail_create,
             leak,
             options,
@@ -1096,13 +1108,27 @@ impl Fixture {
     ) -> (thread::JoinHandle<Result<(), zbus::Error>>, String) {
         self.create(n, app).unwrap();
         *self.held_select.lock().unwrap() = true;
+        let selecting = self.select_in_background(n, app, options);
+        let row = self.wait_for("the picker's request", || {
+            self.pending().into_iter().find(|r| r.0 == app)
+        });
+        (selecting, row.9)
+    }
+
+    /// The `SelectSources` of session `n` (created already) on its own thread.
+    fn select_in_background(
+        &self,
+        n: u32,
+        app: &str,
+        options: &[(&str, Value<'static>)],
+    ) -> thread::JoinHandle<Result<(), zbus::Error>> {
         let frontend = self.frontend.clone();
         let app_id = app.to_string();
         let options: HashMap<String, Value<'static>> = options
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect();
-        let selecting = thread::spawn(move || {
+        thread::spawn(move || {
             let handle = ObjectPath::try_from(request(n)).unwrap();
             let session = ObjectPath::try_from(session(n)).unwrap();
             frontend
@@ -1114,11 +1140,35 @@ impl Fixture {
                     &(&handle, &session, app_id.as_str(), &options),
                 )
                 .map(|_| ())
-        });
-        let row = self.wait_for("the picker's request", || {
+        })
+    }
+
+    /// Like [`Fixture::select_held`], for a request that comes while another
+    /// is being asked: the backend is held for this one's handle alone, so
+    /// that it stops there once its turn has come. Returns the waiting call
+    /// and the id the relay lists for it.
+    fn select_behind(
+        &self,
+        n: u32,
+        app: &str,
+        options: &[(&str, Value<'static>)],
+    ) -> (thread::JoinHandle<Result<(), zbus::Error>>, String) {
+        self.create(n, app).unwrap();
+        self.held_handles.lock().unwrap().push(request(n));
+        let selecting = self.select_in_background(n, app, options);
+        let row = self.wait_for("the queued request", || {
             self.pending().into_iter().find(|r| r.0 == app)
         });
         (selecting, row.9)
+    }
+
+    /// The backend lets the request of session `n` go on, and its call returns.
+    fn release_behind(&self, n: u32, selecting: thread::JoinHandle<Result<(), zbus::Error>>) {
+        self.held_handles
+            .lock()
+            .unwrap()
+            .retain(|handle| *handle != request(n));
+        selecting.join().unwrap().unwrap();
     }
 
     /// The picker is done: the backend goes on and the held call returns.
@@ -3026,12 +3076,51 @@ fn pk12_a_start_in_progress_is_not_a_request_a_picker_is_for() {
     waiter.join().unwrap().unwrap();
 }
 
+/// The apps and their phases in `PendingRequests`, the oldest request first.
+fn phases_of(f: &Fixture) -> Vec<(String, u32)> {
+    f.pending().into_iter().map(|r| (r.0, r.11)).collect()
+}
+
+/// The frontend closes the request of session `n`.
+fn close_request(f: &Fixture, n: u32) {
+    f.frontend
+        .call_method(
+            Some(RELAY),
+            request(n).as_str(),
+            Some("org.freedesktop.impl.portal.Request"),
+            "Close",
+            &(),
+        )
+        .unwrap();
+}
+
 #[test]
-fn pk13_with_two_requests_waiting_the_oldest_is_the_launchers() {
+fn pk13_a_request_that_comes_while_another_is_asked_waits_and_is_never_taken_for_it() {
     const OTHER_APP: &str = "org.example.Other";
-    let f = Fixture::start("pk13");
-    let (first, first_id) = f.select_held(1, APP, &[]);
-    let (second, second_id) = f.select_held(2, OTHER_APP, &[]);
+    let mut f = Fixture::start("pk13");
+    f.describe_app(APP, "Recorder", "recorder-icon");
+    f.describe_app(OTHER_APP, "Streamer", "streamer-icon");
+    f.grant(4242, Remember::Permanent);
+    // The recorder has a preference, the streamer none.
+    f.share_with_picker(1, APP, &[], Some(true)).unwrap();
+    f.restart_relay();
+
+    // The streamer is being asked (xdph's picker is up for it) when the
+    // recorder's request arrives. The recorder waits for its turn: the backend
+    // is not sent its request, and the relay lists it as queued (phase 2).
+    let (first, first_id) = f.select_held(3, OTHER_APP, &[]);
+    let (second, second_id) = f.select_behind(4, APP, &[]);
+    assert_eq!(
+        phases_of(&f),
+        vec![(OTHER_APP.to_string(), 0), (APP.to_string(), 2)]
+    );
+    assert!(
+        f.calls("SelectSources").iter().all(|c| c.handle != request(4)),
+        "the backend was sent the request that waits"
+    );
+
+    // The picker xdph runs is for the streamer: its card names the streamer
+    // and carries no preselection (the recorder's preference is not its).
     let shell = f.serve_shell(|conn| {
         let request = conn.request();
         conn.shown();
@@ -3040,16 +3129,111 @@ fn pk13_with_two_requests_waiting_the_oldest_is_the_launchers() {
     });
     let ran = f.run_picker(&Run::new());
     assert_eq!(ran.stdout, "[SELECTION]r/screen:DP-2\n", "{}", ran.stderr);
-    // No desktop file: the relay names the app by its id.
     let request = shell.join().unwrap().unwrap();
-    assert_eq!(request["app"]["name"], json!(APP));
     assert_eq!(
-        f.answer(&first_id, true).unwrap_err().0,
-        "org.freedesktop.DBus.Error.Failed"
+        request["app"],
+        json!({"name": "Streamer", "icon": "streamer-icon"})
     );
-    f.answer(&second_id, true).unwrap();
+    assert_eq!(request["remembered"], Json::Null);
+    // The answer landed on the streamer's request. The recorder's, which is
+    // not being asked, takes none.
+    let (name, message) = f.answer(&first_id, false).unwrap_err();
+    assert_eq!(name, "org.freedesktop.DBus.Error.Failed");
+    assert_eq!(message, "this request was already answered");
+    let (name, message) = f.answer(&second_id, false).unwrap_err();
+    assert_eq!(name, "org.freedesktop.DBus.Error.Failed");
+    assert_eq!(message, "this request is not being asked yet");
+
+    // The streamer's request ends; the turn goes to the recorder, whose
+    // request reaches the backend now.
     f.release_select(first);
-    f.release_select(second);
+    f.start_call(3, OTHER_APP).unwrap();
+    f.wait_for("the recorder's turn", || {
+        let listed = f.pending().into_iter().any(|r| r.9 == second_id && r.11 == 0);
+        let sent = f.calls("SelectSources").iter().any(|c| c.handle == request(4));
+        (listed && sent).then_some(())
+    });
+    // Its picker is for it: the recorder's name and its own preference, not
+    // the streamer's.
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose("screen:HDMI-A-1", false);
+        request
+    });
+    let ran = f.run_picker(&Run::new());
+    assert_eq!(ran.stdout, "[SELECTION]r/screen:HDMI-A-1\n", "{}", ran.stderr);
+    let request = shell.join().unwrap().unwrap();
+    assert_eq!(
+        request["app"],
+        json!({"name": "Recorder", "icon": "recorder-icon"})
+    );
+    assert_eq!(
+        request["remembered"],
+        json!({"kind": "screen", "id": "DP-2", "windowClass": ""})
+    );
+    // The recorder's "no" landed on the recorder: its preference is erased
+    // and the streamer's yes stands.
+    f.release_behind(4, second);
+    f.start_call(4, APP).unwrap();
+    let kept: Vec<_> = f.remembered().into_iter().map(|r| r.0).collect();
+    assert_eq!(kept, vec![OTHER_APP.to_string()]);
+    assert!(f.pending().is_empty());
+}
+
+#[test]
+fn pk14_a_request_closed_while_it_waits_never_reaches_the_backend_and_holds_nobody_up() {
+    const SECOND: &str = "org.example.Second";
+    const THIRD: &str = "org.example.Third";
+    let f = Fixture::start("pk14");
+    let (first, _) = f.select_held(1, APP, &[]);
+    let (second, _) = f.select_behind(2, SECOND, &[]);
+    let (third, third_id) = f.select_behind(3, THIRD, &[]);
+    assert_eq!(
+        phases_of(&f),
+        vec![
+            (APP.to_string(), 0),
+            (SECOND.to_string(), 2),
+            (THIRD.to_string(), 2)
+        ]
+    );
+
+    // The frontend closes the second while it waits: its call returns, the
+    // backend never heard of it and is told nothing, and the third is still
+    // behind the first.
+    close_request(&f, 2);
+    second.join().unwrap().unwrap();
+    assert_eq!(
+        phases_of(&f),
+        vec![(APP.to_string(), 0), (THIRD.to_string(), 2)]
+    );
+    assert!(f.calls("SelectSources").iter().all(|c| c.handle != request(2)));
+    assert!(f.closes().is_empty(), "{:?}", f.closes());
+
+    // The frontend closes the one being asked: the backend is told, and the
+    // request stays listed as the one asked until the backend lets it go (a
+    // picker may still be up for it), so the third does not take its place.
+    close_request(&f, 1);
+    f.wait_for("the backend to hear Close", || {
+        f.closes()
+            .contains(&format!("request-close {}", request(1)))
+            .then_some(())
+    });
+    assert_eq!(
+        phases_of(&f),
+        vec![(APP.to_string(), 0), (THIRD.to_string(), 2)]
+    );
+    // The backend lets it go: the third gets the turn, though the second was
+    // closed before it, and is sent to the backend.
+    f.release_select(first);
+    f.wait_for("the third's turn", || {
+        let listed = f.pending().into_iter().any(|r| r.9 == third_id && r.11 == 0);
+        let sent = f.calls("SelectSources").iter().any(|c| c.handle == request(3));
+        (listed && sent).then_some(())
+    });
+    assert!(f.calls("SelectSources").iter().all(|c| c.handle != request(2)));
+    f.release_behind(3, third);
+    assert!(f.pending().is_empty());
 }
 
 // ---- the relay empties the restore tokens the portal stored, once

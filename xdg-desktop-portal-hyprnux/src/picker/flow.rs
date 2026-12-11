@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use crate::lists::Lists;
 use crate::log;
 use crate::protocol::{close_line, parse_message, request_line, Message, Request};
-use crate::relay_client::{oldest_waiting, Info, Relay};
+use crate::relay_client::{the_one_waiting, Info, Relay};
 use crate::shell::{Line, Shell};
 use crate::target::{selection_line, validate};
 
@@ -112,7 +112,7 @@ fn ask_relay(relay: Option<&dyn Relay>) -> Option<Info> {
     let relay = relay?;
     match relay.pending() {
         Ok(rows) => {
-            let info = oldest_waiting(rows);
+            let info = the_one_waiting(rows);
             if info.is_none() {
                 log::note("the relay shows no request waiting for a choice");
             }

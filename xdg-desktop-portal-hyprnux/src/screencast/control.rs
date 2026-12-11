@@ -78,10 +78,14 @@ impl Control {
     /// path of its bus handle), unique over the life of the relay, to give to
     /// `Answer`. `types` is the mask of the portal's source types the app
     /// asked for (1 monitor, 2 window, 4 virtual), 0 for a request that was
-    /// malformed. `phase` is 0 for a request that is waiting for the user's
-    /// choice (the backend's `SelectSources`, where xdph shows its picker) and
-    /// 1 for a `Start` in progress, which no picker is for: a picker takes the
-    /// oldest row of phase 0.
+    /// malformed. `phase` is 0 for the request that is waiting for the user's
+    /// choice (the backend's `SelectSources`, where xdph shows its picker), 1
+    /// for a `Start` in progress and 2 for a `SelectSources` held back until
+    /// the one before it has ended; no picker is for the last two. The relay
+    /// hands the backend one `SelectSources` at a time, so at most one row has
+    /// phase 0, and that row is the one a picker is for. A client that meets
+    /// two rows of phase 0 (an older relay) cannot tell which one the backend
+    /// serves and takes none.
     async fn pending_requests(
         &self,
         #[zbus(header)] header: Header<'_>,
