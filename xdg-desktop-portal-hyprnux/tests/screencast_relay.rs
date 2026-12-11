@@ -3486,9 +3486,9 @@ fn close_when_exported(f: &Fixture, n: u32) {
 const REPLAY_LINE: &str = "replaying the same gesture's choice";
 
 #[test]
-fn pk18_a_replay_waits_for_its_turn_and_is_never_with_the_backend_beside_another_request() {
+fn pk21_a_replay_waits_for_its_turn_and_is_never_with_the_backend_beside_another_request() {
     const OTHER_APP: &str = "org.example.Other";
-    let f = Fixture::start("pk18");
+    let f = Fixture::start("pk21");
     f.describe_app(OTHER_APP, "Streamer", "streamer-icon");
     // The recorder has just chosen: its choice is the same gesture's, kept
     // for a few seconds.
@@ -3578,10 +3578,10 @@ fn pk18_a_replay_waits_for_its_turn_and_is_never_with_the_backend_beside_another
 }
 
 #[test]
-fn pk19_a_replay_closed_while_it_waits_never_reaches_the_backend_and_holds_nobody_up() {
+fn pk22_a_replay_closed_while_it_waits_never_reaches_the_backend_and_holds_nobody_up() {
     const OTHER_APP: &str = "org.example.Other";
     const THIRD: &str = "org.example.Third";
-    let f = Fixture::start("pk19");
+    let f = Fixture::start("pk22");
     f.grant(4242, Remember::Transient);
     f.share(1, APP, &[]).unwrap();
     // The streamer is being asked, the recorder's replay waits behind it and
