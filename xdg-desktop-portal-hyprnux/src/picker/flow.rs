@@ -88,6 +88,8 @@ pub struct Input<'a> {
     pub allow_token: bool,
     pub outputs: &'a str,
     pub windows: &'a str,
+    /// `XDPH_WORKSPACE_SHARING_LIST_V3`, empty when xdph did not send it.
+    pub workspaces: &'a str,
 }
 
 /// How the conversation ended.
@@ -168,7 +170,7 @@ pub fn converse(
     timeouts: &Timeouts,
 ) -> Outcome {
     let id = input.id;
-    let lists = Lists::parse(input.outputs, input.windows);
+    let lists = Lists::parse(input.outputs, input.windows, input.workspaces);
     let info = ask_relay(relay);
     if let Some(info) = &info {
         log::debug_note(|| format!("for the app \"{}\"", info.app.name));
@@ -182,6 +184,8 @@ pub fn converse(
         remembered: info.as_ref().and_then(|info| info.remembered.clone()),
         outputs: input.outputs,
         windows: input.windows,
+        screens: &lists.screens,
+        workspaces: &lists.workspaces,
     });
     if let Err(e) = shell.send(&line, timeouts.write) {
         return Outcome::Fallback(format!("cannot talk to the shell: {e}"));
@@ -246,6 +250,7 @@ mod tests {
     const ID: &str = "7-1";
     const OUTPUTS: &str = "4:DP-2:0:0:2560:1440;8:HDMI-A-1:2560:0:1920:1080;";
     const WINDOWS: &str = "42[HC>]kitty[HT>]~/src[HE>]0[HA>]";
+    const WORKSPACES: &str = "5[HN>]3:web[HM>]1:4:DP-2[HE>]";
 
     fn quick() -> Timeouts {
         Timeouts {
@@ -372,6 +377,7 @@ mod tests {
                 allow_token,
                 outputs: OUTPUTS,
                 windows: WINDOWS,
+                workspaces: WORKSPACES,
             },
             timeouts,
         )
@@ -405,8 +411,90 @@ mod tests {
                 "remembered": {"kind": "screen", "id": "HDMI-A-1", "windowClass": ""},
                 "outputs": OUTPUTS,
                 "windows": WINDOWS,
+                "screens": [
+                    {"name": "DP-2", "x": 0, "y": 0, "width": 2560, "height": 1440},
+                    {"name": "HDMI-A-1", "x": 2560, "y": 0, "width": 1920, "height": 1080},
+                ],
+                "workspaces": [{"id": 5, "name": "web", "outputs": ["DP-2"]}],
             })
         );
+    }
+
+    #[test]
+    fn a_region_is_chosen_checked_against_its_screen_and_printed_in_xdphs_form() {
+        let relay = FakeRelay::with(vec![row("r5", 1, true)]);
+        let (mut shell, remote) = shell_running(|remote, _| {
+            remote.shown();
+            remote.chose("region:HDMI-A-1@100,50,640,480", true);
+        });
+        assert_eq!(
+            run(&mut shell, Some(&relay)),
+            Outcome::Selected("[SELECTION]r/region:HDMI-A-1@100,50,640,480\n".to_string())
+        );
+        // The relay was told before the line went out.
+        assert_eq!(relay.answers(), vec![("r5".to_string(), true)]);
+        remote.join().unwrap();
+    }
+
+    #[test]
+    fn a_workspace_is_chosen_by_the_id_of_this_request_and_printed_in_xdphs_form() {
+        for (types, chosen) in [
+            (1, "workspace:5"),
+            (4, "workspace:5"),
+            (0, "workspace-id:5"),
+        ] {
+            let relay = FakeRelay::with(vec![row("r5", types, true)]);
+            let (mut shell, remote) = shell_running(move |remote, _| {
+                remote.shown();
+                remote.chose(chosen, false);
+            });
+            assert_eq!(
+                run(&mut shell, Some(&relay)),
+                Outcome::Selected("[SELECTION]r/workspace-id:5\n".to_string()),
+                "{chosen}"
+            );
+            assert_eq!(relay.answers(), vec![("r5".to_string(), false)]);
+            remote.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_region_or_a_workspace_for_an_app_that_asked_for_windows_only_prints_nothing() {
+        for chosen in ["region:DP-2@0,0,10,10", "workspace:5"] {
+            let relay = FakeRelay::with(vec![row("r5", 2, true)]);
+            let (mut shell, remote) = shell_running(move |remote, _| {
+                remote.shown();
+                remote.chose(chosen, true);
+                remote.line()
+            });
+            assert_eq!(run(&mut shell, Some(&relay)), Outcome::Nothing(1));
+            assert!(relay.answers().is_empty());
+            drop(shell);
+            assert_eq!(remote.join().unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn without_a_workspace_list_there_is_no_workspace_to_choose() {
+        let (mut shell, remote) = shell_running(|remote, request| {
+            remote.shown();
+            remote.chose("workspace:5", false);
+            request
+        });
+        let outcome = converse(
+            &mut shell,
+            None,
+            &Input {
+                id: ID,
+                allow_token: false,
+                outputs: OUTPUTS,
+                windows: WINDOWS,
+                workspaces: "",
+            },
+            &quick(),
+        );
+        assert_eq!(outcome, Outcome::Nothing(1));
+        assert_eq!(remote.join().unwrap()["workspaces"], json!([]));
     }
 
     #[test]
@@ -517,6 +605,14 @@ mod tests {
             (3, "window:0x2a"),
             (3, "screen:DP-2\n[SELECTION]r/screen:DP-2"),
             (3, "workspace:1"),
+            (3, "workspace:0"),
+            (3, "workspace:web"),
+            (3, "workspace:05"),
+            (7, "region:DP-2@0,0,2561,10"),
+            (7, "region:HDMI-A-1@0,0,1921,1"),
+            (7, "region:DP-9@0,0,10,10"),
+            (7, "region:DP-2@0,0,0,10"),
+            (7, "region:DP-2@0,0,10,10\n[SELECTION]r/screen:DP-2"),
             (3, ""),
             // A window for an app that asked for a monitor only.
             (1, "window:42"),

@@ -6,9 +6,11 @@
 //! xdph runs it once per request, waits for it, and reads one line of its
 //! standard output: `[SELECTION]<flags>/<target>`, where the only flag that
 //! means anything is `r` (return restore data) and the target is
-//! `screen:<name>` or `window:<handle>`. No such line is a cancelled request.
-//! The program is given `--allow-token` (or not) and two environment
-//! variables listing the screens and the windows.
+//! `screen:<name>`, `window:<handle>`, `region:<screen>@<x>,<y>,<width>,<height>`
+//! or `workspace-id:<id>`. No such line is a cancelled request. The program is
+//! given `--allow-token` (or not) and environment variables listing the
+//! screens (with their size), the windows and, when xdph has any to offer, the
+//! workspaces.
 //!
 //! What this launcher does, in order:
 //!
@@ -16,8 +18,9 @@
 //!    was made by the user's own `quickshell`;
 //! 2. asks the ScreenCast relay which request this is (the app's name and
 //!    icon, the source it chose last time), when the relay runs;
-//! 3. hands the shell the request and both lists as xdph wrote them, and waits
-//!    for the person's choice (`flow.rs`);
+//! 3. hands the shell the request and the lists (the screens and the windows
+//!    as xdph wrote them, the screens and the workspaces read), and waits for
+//!    the person's choice (`flow.rs`);
 //! 4. checks the choice against the lists, tells the relay what the person
 //!    answered for "remember" (`Answer`), and only then prints the line.
 //!
@@ -103,6 +106,21 @@ fn list(name: &str) -> Result<String, String> {
     std::env::var(name).map_err(|e| format!("{name} is not usable ({e})"))
 }
 
+/// A list that xdph may not give (an older one has no workspace list): absent,
+/// empty or not text means an empty list, never a reason to hand over.
+fn optional_list(name: &str) -> String {
+    match std::env::var(name) {
+        Ok(list) => list,
+        Err(std::env::VarError::NotPresent) => String::new(),
+        Err(e) => {
+            log::note(&format!(
+                "{name} is not usable ({e}): no workspace is offered"
+            ));
+            String::new()
+        }
+    }
+}
+
 fn print_selection(line: &str) -> ExitCode {
     let mut out = std::io::stdout().lock();
     match out.write_all(line.as_bytes()).and_then(|()| out.flush()) {
@@ -123,6 +141,7 @@ fn main() -> ExitCode {
         (Ok(outputs), Ok(windows)) => (outputs, windows),
         (Err(why), _) | (_, Err(why)) => return hand_over(&why),
     };
+    let workspaces = optional_list(lists::WORKSPACE_LIST_ENV);
     let Some(socket) = shell::socket_path() else {
         return hand_over("no runtime folder to find the shell's socket in");
     };
@@ -148,6 +167,7 @@ fn main() -> ExitCode {
             allow_token,
             outputs: &outputs,
             windows: &windows,
+            workspaces: &workspaces,
         },
         &timeouts,
     );

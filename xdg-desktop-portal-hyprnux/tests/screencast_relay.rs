@@ -66,10 +66,13 @@ const SHELL_SOCKET: &str = "hyprnux-share-picker.sock";
 const SHELL_EXE_ENV: &str = "HYPRNUX_SCREENCAST_TEST_SHELL_EXE";
 const ORIGINAL_PICKER_ENV: &str = "HYPRNUX_SCREENCAST_TEST_ORIGINAL_PICKER";
 const TIMEOUTS_ENV: &str = "HYPRNUX_SCREENCAST_TEST_TIMEOUTS_MS";
-/// The lists xdph gives a picker: two screens and two windows.
+/// The lists xdph gives a picker: two screens, two windows and two workspaces.
 const OUTPUT_LIST: &str = "4:DP-2:0:0:2560:1440;8:HDMI-A-1:2560:0:1920:1080;";
 const WINDOW_LIST: &str =
     "42[HC>]kitty[HT>]~/src[HE>]0[HA>]7[HC>]firefox[HT>]Mozilla Firefox[HE>]0[HA>]";
+const WORKSPACE_LIST: &str =
+    "3[HN>]3:web[HM>]1:4:DP-2[HE>]11[HN>]4:chat[HM>]2:4:DP-2:8:HDMI-A-1[HE>]";
+const WORKSPACE_LIST_ENV: &str = "XDPH_WORKSPACE_SHARING_LIST_V3";
 /// What the stand-in for xdph's own picker (`/bin/sh -c <this> ...`) prints:
 /// its first two arguments and a variable of the environment, as a selection
 /// line, which shows what the launcher handed it.
@@ -353,7 +356,12 @@ impl Backend {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let held = *self.held_select.lock().unwrap()
-                || self.held_handles.lock().unwrap().iter().any(|h| h == handle.as_str());
+                || self
+                    .held_handles
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|h| h == handle.as_str());
             if !held || Instant::now() >= deadline {
                 break;
             }
@@ -1312,6 +1320,8 @@ struct Run {
     debug: bool,
     /// Relay, acknowledgement and choice durations, in milliseconds.
     timeouts: &'static str,
+    /// The workspace list xdph gives (an xdph without one gives none).
+    workspaces: Option<&'static str>,
 }
 
 impl Run {
@@ -1331,11 +1341,19 @@ impl Run {
             shell_hook: true,
             debug: false,
             timeouts: "5000,5000,15000",
+            workspaces: Some(WORKSPACE_LIST),
         }
     }
 
     fn args(mut self, args: &[&str]) -> Self {
         self.args = args.iter().map(|a| a.to_string()).collect();
+        self
+    }
+
+    /// What xdph gives a picker when it has no workspace list: the variable
+    /// is not there at all.
+    fn without_workspaces(mut self) -> Self {
+        self.workspaces = None;
         self
     }
 }
@@ -1453,7 +1471,11 @@ impl Fixture {
             .env(TIMEOUTS_ENV, run.timeouts)
             .env_remove(SHELL_EXE_ENV)
             .env_remove(DEBUG_ENV)
+            .env_remove(WORKSPACE_LIST_ENV)
             .stdin(Stdio::null());
+        if let Some(workspaces) = run.workspaces {
+            command.env(WORKSPACE_LIST_ENV, workspaces);
+        }
         if run.shell_hook {
             command.env(SHELL_EXE_ENV, std::env::current_exe().unwrap());
         }
@@ -2704,6 +2726,22 @@ fn pk1_a_screen_is_chosen_the_relay_is_told_before_the_line_goes_out() {
     assert_eq!(request["remembered"], Json::Null);
     assert_eq!(request["outputs"], json!(OUTPUT_LIST));
     assert_eq!(request["windows"], json!(WINDOW_LIST));
+    // The screens with their size, and the workspaces with the screens they
+    // are shown on, as the launcher read them.
+    assert_eq!(
+        request["screens"],
+        json!([
+            {"name": "DP-2", "x": 0, "y": 0, "width": 2560, "height": 1440},
+            {"name": "HDMI-A-1", "x": 2560, "y": 0, "width": 1920, "height": 1080},
+        ])
+    );
+    assert_eq!(
+        request["workspaces"],
+        json!([
+            {"id": 3, "name": "web", "outputs": ["DP-2"]},
+            {"id": 11, "name": "chat", "outputs": ["DP-2", "HDMI-A-1"]},
+        ])
+    );
     // The relay was told BEFORE the line went out: its one answer is taken.
     let (name, message) = f.answer(&id, false).unwrap_err();
     assert_eq!(name, "org.freedesktop.DBus.Error.Failed");
@@ -2917,7 +2955,16 @@ fn pk7_a_target_off_the_lists_or_of_a_kind_not_asked_for_prints_nothing() {
         "window:0x2a",
         "window:-42",
         "window:42abc",
+        // A workspace that is not on the list, and the same by its name.
         "workspace:1",
+        "workspace:web",
+        // A region off its screen, of a screen that is not there, or empty,
+        // or with a number that is not plain digits.
+        "region:DP-2@0,0,2561,10",
+        "region:HDMI-A-1@1,0,1920,1080",
+        "region:DP-9@0,0,10,10",
+        "region:DP-2@0,0,0,10",
+        "region:DP-2@-1,0,10,10",
         "DP-2",
         "",
         // A line feed would let the shell write a second line for xdph.
@@ -2943,6 +2990,108 @@ fn pk7_a_target_off_the_lists_or_of_a_kind_not_asked_for_prints_nothing() {
     }
     // The relay was never told anything: its answer is still open.
     f.answer(&id, true).unwrap();
+    f.release_select(selecting);
+}
+
+#[test]
+fn pk15_a_region_or_a_workspace_is_chosen_and_printed_in_xdphs_own_form() {
+    let f = Fixture::start("pk15");
+    f.describe_app(APP, "Recorder", "recorder-icon");
+    f.grant(4242, Remember::No);
+    // Monitors asked for: a part of a screen and a workspace are screen
+    // content, and both are on offer. So they are for virtual sources.
+    for (n, types, chosen, line) in [
+        (
+            1,
+            1u32,
+            "region:HDMI-A-1@100,50,640,480",
+            "[SELECTION]r/region:HDMI-A-1@100,50,640,480\n",
+        ),
+        (
+            2,
+            4,
+            "region:DP-2@0,0,2560,1440",
+            "[SELECTION]r/region:DP-2@0,0,2560,1440\n",
+        ),
+        (3, 1, "workspace:11", "[SELECTION]r/workspace-id:11\n"),
+        // xdph's own word for it, read the same and printed the same.
+        (4, 5, "workspace-id:3", "[SELECTION]r/workspace-id:3\n"),
+    ] {
+        let (selecting, _) = f.select_held(n, APP, &[("types", Value::from(types))]);
+        let shell = f.serve_shell(move |conn| {
+            conn.request();
+            conn.shown();
+            conn.chose(chosen, false);
+        });
+        let ran = f.run_picker(&Run::new());
+        assert_eq!(ran.stdout, line, "{chosen}: {}", ran.stderr);
+        assert_eq!(ran.code, Some(0));
+        shell.join().unwrap().unwrap();
+        f.release_select(selecting);
+        f.start_call(n, APP).unwrap();
+    }
+}
+
+#[test]
+fn pk16_an_app_that_asked_for_windows_only_is_given_neither_a_region_nor_a_workspace() {
+    let f = Fixture::start("pk16");
+    let (selecting, id) = f.select_held(1, APP, &[("types", Value::from(2u32))]);
+    for target in ["region:DP-2@0,0,10,10", "workspace:3", "workspace-id:3"] {
+        let wanted = target.to_string();
+        let shell = f.serve_shell(move |conn| {
+            conn.request();
+            conn.shown();
+            conn.chose(&wanted, true);
+        });
+        let ran = f.run_picker(&Run::new());
+        assert_eq!(
+            (ran.stdout.as_str(), ran.code),
+            ("", Some(1)),
+            "{target}: {}",
+            ran.stderr
+        );
+        shell.join().unwrap().unwrap();
+    }
+    // The relay was told nothing: its answer is still open.
+    f.answer(&id, true).unwrap();
+    f.release_select(selecting);
+}
+
+#[test]
+fn pk17_without_a_workspace_list_there_is_no_workspace_and_the_screens_still_work() {
+    let f = Fixture::start("pk17");
+    let (selecting, _) = f.select_held(1, APP, &[("types", Value::from(1u32))]);
+    // An xdph that has no workspace variable: the picker still runs the
+    // shell, with an empty list, and a workspace answer is no choice.
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose("workspace:3", false);
+        request
+    });
+    let ran = f.run_picker(&Run::new().without_workspaces());
+    assert_eq!(
+        (ran.stdout.as_str(), ran.code),
+        ("", Some(1)),
+        "{}",
+        ran.stderr
+    );
+    let request = shell.join().unwrap().unwrap();
+    assert_eq!(request["workspaces"], json!([]));
+    assert_eq!(request["outputs"], json!(OUTPUT_LIST));
+    // And with the variable there but empty, the same.
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose("screen:DP-2", false);
+        request
+    });
+    let ran = f.run_picker(&Run {
+        workspaces: Some(""),
+        ..Run::new()
+    });
+    assert_eq!(ran.stdout, "[SELECTION]r/screen:DP-2\n", "{}", ran.stderr);
+    assert_eq!(shell.join().unwrap().unwrap()["workspaces"], json!([]));
     f.release_select(selecting);
 }
 
@@ -3115,7 +3264,9 @@ fn pk13_a_request_that_comes_while_another_is_asked_waits_and_is_never_taken_for
         vec![(OTHER_APP.to_string(), 0), (APP.to_string(), 2)]
     );
     assert!(
-        f.calls("SelectSources").iter().all(|c| c.handle != request(4)),
+        f.calls("SelectSources")
+            .iter()
+            .all(|c| c.handle != request(4)),
         "the backend was sent the request that waits"
     );
 
@@ -3149,8 +3300,14 @@ fn pk13_a_request_that_comes_while_another_is_asked_waits_and_is_never_taken_for
     f.release_select(first);
     f.start_call(3, OTHER_APP).unwrap();
     f.wait_for("the recorder's turn", || {
-        let listed = f.pending().into_iter().any(|r| r.9 == second_id && r.11 == 0);
-        let sent = f.calls("SelectSources").iter().any(|c| c.handle == request(4));
+        let listed = f
+            .pending()
+            .into_iter()
+            .any(|r| r.9 == second_id && r.11 == 0);
+        let sent = f
+            .calls("SelectSources")
+            .iter()
+            .any(|c| c.handle == request(4));
         (listed && sent).then_some(())
     });
     // Its picker is for it: the recorder's name and its own preference, not
@@ -3162,7 +3319,11 @@ fn pk13_a_request_that_comes_while_another_is_asked_waits_and_is_never_taken_for
         request
     });
     let ran = f.run_picker(&Run::new());
-    assert_eq!(ran.stdout, "[SELECTION]r/screen:HDMI-A-1\n", "{}", ran.stderr);
+    assert_eq!(
+        ran.stdout, "[SELECTION]r/screen:HDMI-A-1\n",
+        "{}",
+        ran.stderr
+    );
     let request = shell.join().unwrap().unwrap();
     assert_eq!(
         request["app"],
@@ -3207,7 +3368,10 @@ fn pk14_a_request_closed_while_it_waits_never_reaches_the_backend_and_holds_nobo
         phases_of(&f),
         vec![(APP.to_string(), 0), (THIRD.to_string(), 2)]
     );
-    assert!(f.calls("SelectSources").iter().all(|c| c.handle != request(2)));
+    assert!(f
+        .calls("SelectSources")
+        .iter()
+        .all(|c| c.handle != request(2)));
     assert!(f.closes().is_empty(), "{:?}", f.closes());
 
     // The frontend closes the one being asked: the backend is told, and the
@@ -3227,11 +3391,20 @@ fn pk14_a_request_closed_while_it_waits_never_reaches_the_backend_and_holds_nobo
     // closed before it, and is sent to the backend.
     f.release_select(first);
     f.wait_for("the third's turn", || {
-        let listed = f.pending().into_iter().any(|r| r.9 == third_id && r.11 == 0);
-        let sent = f.calls("SelectSources").iter().any(|c| c.handle == request(3));
+        let listed = f
+            .pending()
+            .into_iter()
+            .any(|r| r.9 == third_id && r.11 == 0);
+        let sent = f
+            .calls("SelectSources")
+            .iter()
+            .any(|c| c.handle == request(3));
         (listed && sent).then_some(())
     });
-    assert!(f.calls("SelectSources").iter().all(|c| c.handle != request(2)));
+    assert!(f
+        .calls("SelectSources")
+        .iter()
+        .all(|c| c.handle != request(2)));
     f.release_behind(3, third);
     assert!(f.pending().is_empty());
 }

@@ -5,22 +5,40 @@
 //! - launcher to shell, once, the request:
 //!   `{"v":1,"id":ID,"tokenDefault":BOOL,"relay":BOOL,"types":N,
 //!   "app":{"name":S,"icon":S}|null,
-//!   "remembered":{"kind":"screen"|"window","id":S,"windowClass":S}|null,
-//!   "outputs":RAW,"windows":RAW}`. `outputs` and `windows` are xdph's lists
-//!   exactly as it wrote them: the shell is the one place that parses them
-//!   for display. `relay` says the person may be offered "remember" (the
-//!   relay answered, and keeps a preference for this app). `types` is the
-//!   mask of the portal's source types the app asked for, 0 when unknown.
+//!   "remembered":REMEMBERED|null,
+//!   "outputs":RAW,"windows":RAW,
+//!   "screens":[{"name":S,"x":N,"y":N,"width":N,"height":N},..],
+//!   "workspaces":[{"id":N,"name":S,"outputs":[S,..]},..]}`.
+//!   `outputs` and `windows` are xdph's lists exactly as it wrote them, for
+//!   the shell to parse for display. `screens` and `workspaces` are the same
+//!   screens and the workspaces the launcher parsed, which are the ones it
+//!   checks the answer against: a screen carries its logical rectangle (`x` and
+//!   `y` may be negative; all four are left out for a screen whose geometry did
+//!   not read, which takes no region), a workspace its id (good for this
+//!   request only; the name is what stays the same from one request to the next)
+//!   and the screens it is shown on. `workspaces` is empty when xdph offered
+//!   none. `relay` says the person may be offered "remember" (the relay
+//!   answered, and keeps a preference for this app). `types` is the mask of
+//!   the portal's source types the app asked for, 0 when unknown.
+//!   `REMEMBERED` is what the relay keeps for the app, one of
+//!   `{"kind":"screen","id":S,"windowClass":""}`,
+//!   `{"kind":"window","id":"","windowClass":S}`,
+//!   `{"kind":"region","output":S,"rect":[X,Y,W,H]}` (the screen's name and the
+//!   rectangle on it) or `{"kind":"workspace","name":S}`.
 //! - shell to launcher, in answer: `{"v":1,"id":ID,"shown":true}` within two
 //!   seconds, then `{"v":1,"id":ID,"chosen":{"target":S,"remember":BOOL}}` or
 //!   `{"v":1,"id":ID,"cancelled":true}`; or `{"v":1,"id":ID,"busy":true}`
-//!   when it is showing another request.
+//!   when it is showing another request. `target` is `screen:<name>`,
+//!   `window:<handle>`, `region:<screen>@<x>,<y>,<width>,<height>` or
+//!   `workspace:<id>` (see `target.rs` for what is accepted).
 //! - launcher to shell, when it gives up waiting: `{"v":1,"id":ID,"close":true}`.
 //!
 //! A line of the shell that is not valid JSON, has another version, or names
 //! another id is not an answer to this request and is ignored.
 
 use serde_json::{json, Value};
+
+use crate::lists::{Screen, Workspace};
 
 pub const VERSION: u64 = 1;
 
@@ -32,13 +50,32 @@ pub struct App {
 }
 
 /// What the relay keeps for the app: the source the person chose last time
-/// with "remember" on. `kind` is `"screen"` (`id` is the output's name) or
-/// `"window"` (`window_class` is the window's class).
+/// with "remember" on.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Remembered {
-    pub kind: &'static str,
-    pub id: String,
-    pub window_class: String,
+pub enum Remembered {
+    /// A screen, by its name.
+    Screen { id: String },
+    /// A window, by its class.
+    Window { class: String },
+    /// A rectangle (`x`, `y`, width, height) of a screen, by the screen's name.
+    Region { output: String, rect: [u32; 4] },
+    /// A workspace, by its name (its id is good for one request only).
+    Workspace { name: String },
+}
+
+impl Remembered {
+    fn to_json(&self) -> Value {
+        match self {
+            Remembered::Screen { id } => json!({"kind": "screen", "id": id, "windowClass": ""}),
+            Remembered::Window { class } => {
+                json!({"kind": "window", "id": "", "windowClass": class})
+            }
+            Remembered::Region { output, rect } => {
+                json!({"kind": "region", "output": output, "rect": rect})
+            }
+            Remembered::Workspace { name } => json!({"kind": "workspace", "name": name}),
+        }
+    }
 }
 
 /// The request the launcher sends the shell.
@@ -51,6 +88,21 @@ pub struct Request<'a> {
     pub remembered: Option<Remembered>,
     pub outputs: &'a str,
     pub windows: &'a str,
+    pub screens: &'a [Screen],
+    pub workspaces: &'a [Workspace],
+}
+
+fn screen_json(screen: &Screen) -> Value {
+    match screen.geometry {
+        Some(g) => json!({
+            "name": screen.name,
+            "x": g.x,
+            "y": g.y,
+            "width": g.width,
+            "height": g.height,
+        }),
+        None => json!({"name": screen.name}),
+    }
 }
 
 /// The request as one line, newline included.
@@ -59,10 +111,13 @@ pub fn request_line(request: &Request<'_>) -> String {
         .app
         .as_ref()
         .map(|app| json!({"name": app.name, "icon": app.icon}));
-    let remembered = request
-        .remembered
-        .as_ref()
-        .map(|r| json!({"kind": r.kind, "id": r.id, "windowClass": r.window_class}));
+    let remembered = request.remembered.as_ref().map(Remembered::to_json);
+    let screens: Vec<Value> = request.screens.iter().map(screen_json).collect();
+    let workspaces: Vec<Value> = request
+        .workspaces
+        .iter()
+        .map(|w| json!({"id": w.id, "name": w.name, "outputs": w.outputs}))
+        .collect();
     let value = json!({
         "v": VERSION,
         "id": request.id,
@@ -73,6 +128,8 @@ pub fn request_line(request: &Request<'_>) -> String {
         "remembered": remembered,
         "outputs": request.outputs,
         "windows": request.windows,
+        "screens": screens,
+        "workspaces": workspaces,
     });
     format!("{value}\n")
 }
@@ -130,8 +187,51 @@ pub fn parse_message(line: &str, id: &str) -> Option<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lists::Geometry;
 
-    fn request() -> Request<'static> {
+    fn screens() -> Vec<Screen> {
+        vec![
+            Screen {
+                name: "DP-2".to_string(),
+                geometry: Some(Geometry {
+                    x: 0,
+                    y: 0,
+                    width: 2560,
+                    height: 1440,
+                }),
+            },
+            Screen {
+                name: "DP-1".to_string(),
+                geometry: Some(Geometry {
+                    x: -1920,
+                    y: -120,
+                    width: 1920,
+                    height: 1080,
+                }),
+            },
+            Screen {
+                name: "HDMI-A-2".to_string(),
+                geometry: None,
+            },
+        ]
+    }
+
+    fn workspaces() -> Vec<Workspace> {
+        vec![
+            Workspace {
+                id: 7,
+                name: "web".to_string(),
+                outputs: vec!["DP-2".to_string(), "DP-1".to_string()],
+            },
+            Workspace {
+                id: 9,
+                name: "a \"quoted\"\tname".to_string(),
+                outputs: Vec::new(),
+            },
+        ]
+    }
+
+    fn request<'a>(screens: &'a [Screen], workspaces: &'a [Workspace]) -> Request<'a> {
         Request {
             id: "42-1",
             token_default: true,
@@ -141,19 +241,24 @@ mod tests {
                 name: "Recorder".to_string(),
                 icon: "recorder-icon".to_string(),
             }),
-            remembered: Some(Remembered {
-                kind: "screen",
+            remembered: Some(Remembered::Screen {
                 id: "DP-2".to_string(),
-                window_class: String::new(),
             }),
             outputs: "4:DP-2:0:0:2560:1440;",
             windows: "42[HC>]kitty[HT>]a \"quoted\"\ttitle\nwith a break[HE>]0[HA>]",
+            screens,
+            workspaces,
         }
+    }
+
+    fn line_of(request: &Request<'_>) -> Value {
+        serde_json::from_str(&request_line(request)).unwrap()
     }
 
     #[test]
     fn the_request_is_one_line_of_json_with_every_field() {
-        let line = request_line(&request());
+        let (screens, workspaces) = (screens(), workspaces());
+        let line = request_line(&request(&screens, &workspaces));
         assert!(line.ends_with('\n'));
         assert_eq!(
             line.matches('\n').count(),
@@ -173,34 +278,115 @@ mod tests {
                 "remembered": {"kind": "screen", "id": "DP-2", "windowClass": ""},
                 "outputs": "4:DP-2:0:0:2560:1440;",
                 "windows": "42[HC>]kitty[HT>]a \"quoted\"\ttitle\nwith a break[HE>]0[HA>]",
+                "screens": [
+                    {"name": "DP-2", "x": 0, "y": 0, "width": 2560, "height": 1440},
+                    {"name": "DP-1", "x": -1920, "y": -120, "width": 1920, "height": 1080},
+                    {"name": "HDMI-A-2"},
+                ],
+                "workspaces": [
+                    {"id": 7, "name": "web", "outputs": ["DP-2", "DP-1"]},
+                    {"id": 9, "name": "a \"quoted\"\tname", "outputs": []},
+                ],
             })
         );
     }
 
     #[test]
+    fn the_current_form_of_the_request_is_still_there_whatever_is_added() {
+        // A shell that knows nothing of screens and workspaces reads the
+        // same request it always did.
+        let value = line_of(&request(&[], &[]));
+        for key in [
+            "v",
+            "id",
+            "tokenDefault",
+            "relay",
+            "types",
+            "app",
+            "remembered",
+            "outputs",
+            "windows",
+        ] {
+            assert!(value.get(key).is_some(), "{key}");
+        }
+        assert_eq!(value["outputs"], json!("4:DP-2:0:0:2560:1440;"));
+        // No workspace is an empty list, and no screen the same.
+        assert_eq!(value["screens"], json!([]));
+        assert_eq!(value["workspaces"], json!([]));
+    }
+
+    #[test]
     fn without_the_relay_there_is_no_app_and_no_preference() {
-        let mut bare = request();
+        let (screens, workspaces) = (screens(), workspaces());
+        let mut bare = request(&screens, &workspaces);
         bare.relay = false;
         bare.types = 0;
         bare.app = None;
         bare.remembered = None;
-        let value: Value = serde_json::from_str(&request_line(&bare)).unwrap();
+        let value = line_of(&bare);
         assert_eq!(value["relay"], json!(false));
         assert_eq!(value["types"], json!(0));
         assert_eq!(value["app"], Value::Null);
         assert_eq!(value["remembered"], Value::Null);
-        // A window preference carries the class.
-        let mut window = request();
-        window.remembered = Some(Remembered {
-            kind: "window",
-            id: String::new(),
-            window_class: "firefox".to_string(),
+    }
+
+    #[test]
+    fn every_kind_of_preference_has_its_own_shape() {
+        let (screens, workspaces) = (screens(), workspaces());
+        for (remembered, expected) in [
+            (
+                Remembered::Screen {
+                    id: "DP-2".to_string(),
+                },
+                json!({"kind": "screen", "id": "DP-2", "windowClass": ""}),
+            ),
+            (
+                Remembered::Window {
+                    class: "firefox".to_string(),
+                },
+                json!({"kind": "window", "id": "", "windowClass": "firefox"}),
+            ),
+            (
+                Remembered::Region {
+                    output: "DP-2".to_string(),
+                    rect: [10, 20, 300, 200],
+                },
+                json!({"kind": "region", "output": "DP-2", "rect": [10, 20, 300, 200]}),
+            ),
+            (
+                Remembered::Workspace {
+                    name: "web".to_string(),
+                },
+                json!({"kind": "workspace", "name": "web"}),
+            ),
+        ] {
+            let mut r = request(&screens, &workspaces);
+            r.remembered = Some(remembered);
+            assert_eq!(line_of(&r)["remembered"], expected);
+        }
+    }
+
+    #[test]
+    fn the_request_stays_one_line_whatever_the_names_hold() {
+        let screens = vec![Screen {
+            name: "DP\n-1\r\u{2028}".to_string(),
+            geometry: None,
+        }];
+        let workspaces = vec![Workspace {
+            id: 1,
+            name: "a\nb".to_string(),
+            outputs: vec!["x\ny".to_string()],
+        }];
+        let mut r = request(&screens, &workspaces);
+        r.remembered = Some(Remembered::Workspace {
+            name: "c\nd".to_string(),
         });
-        let value: Value = serde_json::from_str(&request_line(&window)).unwrap();
-        assert_eq!(
-            value["remembered"],
-            json!({"kind": "window", "id": "", "windowClass": "firefox"})
-        );
+        let line = request_line(&r);
+        assert_eq!(line.matches('\n').count(), 1);
+        assert!(line.ends_with('\n'));
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["workspaces"][0]["name"], json!("a\nb"));
+        assert_eq!(value["remembered"]["name"], json!("c\nd"));
     }
 
     #[test]

@@ -9,7 +9,8 @@
 //! deadline of its own and the person is waiting for a picker.
 //!
 //! The relay's control interface is described in `docs/screencast-relay.md`
-//! and `screencast/control.rs`; version 3 is what this client reads.
+//! and `screencast/control.rs`; version 4 is what this client reads (a relay
+//! of version 3 has the same rows, and no region or workspace preference).
 
 use std::sync::mpsc;
 use std::thread;
@@ -27,6 +28,11 @@ pub const CONTROL_INTERFACE: &str = "org.freedesktop.impl.portal.desktop.hyprnux
 /// A row of `PendingRequests`, signature `(sssbusssxsuu)`: app id, readable
 /// name, icon, remember allowed, preference kind, output, window class,
 /// readable target name, date, request, types, phase.
+///
+/// The preference is of kind 1 (a screen: `output` is its name), 2 (a window:
+/// `class` is its class), 3 (a region: `output` is the screen's name and
+/// `class` holds the rectangle as `x,y,width,height`) or 4 (a workspace: the
+/// readable name is the workspace's name); kind 0 is no preference.
 pub type Row = (
     String,
     String,
@@ -45,6 +51,29 @@ pub type Row = (
 /// The phase of a request that waits for the person's choice, where xdph shows
 /// its picker.
 const PHASE_CHOICE: u32 = 0;
+
+/// The kinds of preference a row can hold.
+const KIND_SCREEN: u32 = 1;
+const KIND_WINDOW: u32 = 2;
+const KIND_REGION: u32 = 3;
+const KIND_WORKSPACE: u32 = 4;
+
+/// The rectangle of a region preference, `x,y,width,height` in plain decimal
+/// numbers, with a width and a height of at least 1. Anything else is no
+/// rectangle, and the preference is not offered.
+fn rect(text: &str) -> Option<[u32; 4]> {
+    let mut parts = text.split(',').map(|part| {
+        let plain = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        plain.then(|| part.parse::<u32>().ok()).flatten()
+    });
+    let rect = [
+        parts.next()??,
+        parts.next()??,
+        parts.next()??,
+        parts.next()??,
+    ];
+    (parts.next().is_none() && rect[2] >= 1 && rect[3] >= 1).then_some(rect)
+}
 
 /// What the relay says about the request a picker is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,23 +112,19 @@ pub fn the_one_waiting(rows: Vec<Row>) -> Option<Info> {
         kind,
         output,
         class,
-        _target,
+        target,
         _date,
         request,
         types,
         _phase,
     ) = row;
     let remembered = match kind {
-        1 if !output.is_empty() => Some(Remembered {
-            kind: "screen",
-            id: output,
-            window_class: String::new(),
-        }),
-        2 if !class.is_empty() => Some(Remembered {
-            kind: "window",
-            id: String::new(),
-            window_class: class,
-        }),
+        KIND_SCREEN if !output.is_empty() => Some(Remembered::Screen { id: output }),
+        KIND_WINDOW if !class.is_empty() => Some(Remembered::Window { class }),
+        KIND_REGION if !output.is_empty() => {
+            rect(&class).map(|rect| Remembered::Region { output, rect })
+        }
+        KIND_WORKSPACE if !target.is_empty() => Some(Remembered::Workspace { name: target }),
         _ => None,
     };
     Some(Info {
@@ -289,10 +314,8 @@ mod tests {
         screen.5 = "DP-2".to_string();
         assert_eq!(
             the_one_waiting(vec![screen.clone()]).unwrap().remembered,
-            Some(Remembered {
-                kind: "screen",
-                id: "DP-2".to_string(),
-                window_class: String::new()
+            Some(Remembered::Screen {
+                id: "DP-2".to_string()
             })
         );
         let mut window = row("A", 0, "r1");
@@ -300,10 +323,8 @@ mod tests {
         window.6 = "firefox".to_string();
         assert_eq!(
             the_one_waiting(vec![window.clone()]).unwrap().remembered,
-            Some(Remembered {
-                kind: "window",
-                id: String::new(),
-                window_class: "firefox".to_string()
+            Some(Remembered::Window {
+                class: "firefox".to_string()
             })
         );
         // A kind that names nothing, and a kind nobody knows.
@@ -315,6 +336,67 @@ mod tests {
         for row in [screen, window, odd] {
             assert_eq!(the_one_waiting(vec![row]).unwrap().remembered, None);
         }
+    }
+
+    #[test]
+    fn a_region_preference_is_a_screen_and_a_rectangle() {
+        let mut region = row("A", 0, "r1");
+        region.4 = 3;
+        region.5 = "DP-2".to_string();
+        region.6 = "10,20,300,200".to_string();
+        region.7 = "DP-2 300x200+10+20".to_string();
+        assert_eq!(
+            the_one_waiting(vec![region.clone()]).unwrap().remembered,
+            Some(Remembered::Region {
+                output: "DP-2".to_string(),
+                rect: [10, 20, 300, 200]
+            })
+        );
+        // No screen, or a rectangle that does not read: nothing to offer.
+        let mut no_screen = region.clone();
+        no_screen.5.clear();
+        assert_eq!(the_one_waiting(vec![no_screen]).unwrap().remembered, None);
+        for bad in [
+            "",
+            "10,20,300",
+            "10,20,300,200,1",
+            "10,20,300,",
+            ",20,300,200",
+            "10,20,0,200",
+            "10,20,300,0",
+            "-1,20,300,200",
+            "+1,20,300,200",
+            "10, 20,300,200",
+            "010,20,300,200x",
+            "10,20,300,4294967296",
+            "a,b,c,d",
+            "10;20;300;200",
+        ] {
+            let mut row = region.clone();
+            row.6 = bad.to_string();
+            assert_eq!(
+                the_one_waiting(vec![row]).unwrap().remembered,
+                None,
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_workspace_preference_is_a_name() {
+        let mut workspace = row("A", 0, "r1");
+        workspace.4 = 4;
+        workspace.7 = "web".to_string();
+        assert_eq!(
+            the_one_waiting(vec![workspace.clone()]).unwrap().remembered,
+            Some(Remembered::Workspace {
+                name: "web".to_string()
+            })
+        );
+        // The name is what a workspace is found by: without one, nothing.
+        workspace.7.clear();
+        workspace.5 = "DP-2".to_string();
+        assert_eq!(the_one_waiting(vec![workspace]).unwrap().remembered, None);
     }
 
     #[test]
