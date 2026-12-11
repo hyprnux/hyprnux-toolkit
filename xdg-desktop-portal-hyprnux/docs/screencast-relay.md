@@ -113,17 +113,36 @@ are two memories, both keyed by the app id the frontend gives:
 | `types` or `multiple` differ from the question the last choice answered, or are malformed | the picker shows |
 | a same-app session opens less than 5 s after the user's choice, same question | the choice is replayed to xdph from memory (its restore data in `SelectSources`, `persist_mode` 2): no picker. The data goes to xdph only, never to the app |
 | any other request of a host app (after 5 s, after a restart, any other time) | the picker shows, whatever the preference says |
-| the user chose in xdph's own picker (no `Answer`), with "remember" on (restore data with `persist_mode` 2 in the `Start` answer) | the preference is written (kind, output or window class, readable name, date) |
-| the same, with "remember" off (no restore data, or a lower mode) | the preference is erased |
-| the user chose in a picker of ours that called `Answer(request, remember)` | the answer decides: `true` writes the preference when the `Start` succeeds, `false` erases it. The restore data the backend returns serves the same gesture only (memory, 5 s) and says nothing about "remember" |
+| the user chose in xdph's own picker (no `Answer`), with "remember" on (restore data with `persist_mode` 2 in the `Start` answer) | the preference is written (kind, output or window class, readable name, date; for a region its rectangle, for a workspace its name) |
+| the same, with "remember" off (no restore data, or a lower mode) | nothing changes: nobody said no, and an old preference stays. It goes only by an explicit "no" (`Answer(request, false)`) or by `Revoke` |
+| the user chose in a picker of ours that called `Answer(request, remember)` | the answer decides: `true` writes the preference when the `Start` succeeds, `false` erases it (an explicit "no"). The restore data the backend returns serves the same gesture only (memory, 5 s) and says nothing about "remember" |
+| the backend grants a source that is not a coherent answer to the question (see below), or one with nothing a picker could find it by | the grant goes through; nothing is replayed and nothing is kept |
 | the `Start` is cancelled, refused or gets no answer after an `Answer` | the answer is dropped: nothing is written, nothing is erased |
 | xdph refuses or the user cancels a replayed `Start` | the same-gesture memory is erased; the preference stays |
 | the user cancels a fresh choice, or xdph refuses it | nothing is learned, nothing is erased |
 | xdph does not answer (gone, no reply) | the error is returned as it is, nothing is learned, nothing is erased |
 
 Whatever the row, an app is never handed a restore token (next section).
-Only one stream of one known source type that was among the types asked is
-ever remembered.
+Only one stream of one known source type that fits the types asked is ever
+remembered. A monitor or a window fits a question that asked for it. A
+**virtual** source, which is what xdph announces for a rectangle of a screen
+(a region) and for a workspace, fits a question that asked for monitors or for
+virtual sources: it is screen content, and an app that wants "a screen" may be
+given one. It never fits a question that asked for windows only, and a
+question with no type (which a malformed one reads as) is answered by nothing.
+The same rule applies to the same-gesture replay: a granted region or
+workspace is replayed for the very same question and for no other.
+
+What a preference says about a virtual source depends on what the backend's
+restore data holds. A **region** has its screen (`output`) and a rectangle
+(`geometry`, four unsigned numbers in logical pixels: x, y, width, height, with
+a width and a height of at least 1 and none above 2^31 - 1, which xdph itself
+refuses): the preference is that screen and that rectangle. A **workspace** has
+its name (`workspace`): the preference is the name. Its id is **not** kept: xdph
+numbers workspaces for one picker request and the number means nothing the next
+time, while a name is what a user can recognize. A virtual source with neither
+(or a rectangle that makes no sense) is granted for the same gesture but kept
+as nothing, like any target a picker could not find again.
 
 ### No restore token for an app
 
@@ -188,8 +207,9 @@ handed back restore data, that is when the user ticked "remember" (or xdph's
 configuration turns the flag on by default). Without it, nothing is replayed
 and each of an app's sessions shows the picker.
 
-Sessions of one app that start before the first one's `Start` completed are
-not serialized: each of them shows the picker.
+A session that starts before the first one's choice was made is decided when
+it arrives: there is nothing to replay yet, so it shows its own picker, in its
+turn (see [The queue](#the-queue)).
 
 ## What is retained, and where
 
@@ -198,18 +218,35 @@ not serialized: each of them shows the picker.
 with "remember" on:
 
 ```
-app_id, target_type (1 monitor, 2 window), target_output (a monitor's name),
-target_class (a window's class), target_name (readable), saved_at
+app_id, target_type (1 monitor, 2 window, 4 virtual), target_output (a
+monitor's or a region's screen), target_class (a window's class), target_name
+(readable; a workspace's name), saved_at, and for a region only, the optional
+key target_rect ([x, y, width, height])
 ```
 
 That is all the disk holds. **No restore data, no token, no window handle, no
-window title, no image, no PipeWire id.** xdph's restore payload carries no
-window title (its keys are `output`, `geometry`, `workspace`, `windowHandle`,
-`windowClass`, `timeIssued`, `token`, `withCursor`), so a window is
-preselected by class. A file of the first format (which kept restore data) is
-read as nothing and is replaced by the next write. The same-gesture memory,
-with its restore data, lives in the relay's process only, for 5 seconds, and is
-never written or handed to anyone.
+window title, no workspace id, no image, no PipeWire id.** xdph's restore
+payload carries no window title (its keys are `output`, `geometry`,
+`workspace`, `windowHandle`, `windowClass`, `timeIssued`, `token`,
+`withCursor`), so a window is preselected by class, a region by its screen and
+rectangle and a workspace by its name.
+
+A virtual entry is one of two things. A **region** has a screen in
+`target_output`, no class and a `target_rect` of four unsigned numbers (the
+width and the height at least 1, none above 2^31 - 1). A **workspace** has its
+name in `target_name`, an empty output and class and no `target_rect`. Every
+other entry has the keys it has always had, so a file with no region is the
+file it was.
+
+The format version stays 2: the one new key is optional, and a file written
+before it existed is read in full. On read, an entry is left out when its
+`target_rect` is not four unsigned numbers, when it is on anything but a
+region, or when it is a virtual entry that is neither of the two shapes above
+(an older relay kept a region as its screen alone, which cannot be found again
+as a region). A file of the first format (which kept restore data) is read as
+nothing and is replaced by the next write. The same-gesture memory, with its
+restore data, lives in the relay's process only, for 5 seconds, and is never
+written or handed to anyone.
 
 The relay logs on stderr (the user's journal) each replay and each file it
 does not read or cannot write. A replay line does not name the app; set
@@ -226,6 +263,15 @@ see [When the frontend goes away](#when-the-frontend-goes-away)).
   only that entry, is remembered; the relay never fails on it.
 - Bounds: 64 apps (the newest win), 256 KiB for the file, 128 bytes for each
   of the output, the class and the name, 255 for the app id.
+- A desktop file read for an app's name and icon (the control interface shows
+  them) comes from the folders that belong to that app: an id that is an
+  installed Flatpak app is read from the exports of the Flatpak installations
+  that hold it (the system one, then the user's) and from nowhere else, and any
+  other id from the system folders first and the user's own folder last. A file
+  of the same name dropped in a folder an app may write to cannot put another
+  name and icon on a share card. Only a regular file is read (a named pipe in
+  place of one is skipped, so the reader never blocks on it), and at most 64 KiB
+  of it.
 
 ## The relay's own interface
 
@@ -234,12 +280,12 @@ name and object, for a picker and a settings page:
 
 | Method | Returns |
 |--------|---------|
-| `PendingRequests()` | `a(sssbusssxsuu)`, one row per request in progress, the oldest first: `app_id` (cleaned, see below), readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether a preference may be kept for that id, then the preference the relay holds for that app: kind (`0` and empty texts when none), output, window class, readable name, date (unix seconds), the request's id, the source types the app asked for (`types`) and the phase of the request (`phase`) |
-| `Answer(sb)` | `()`: `request` (an id from `PendingRequests`), `remember` (what the user chose in the picker). Accepted for a request still in progress and listed, once |
+| `PendingRequests()` | `a(sssbusssxsuu)`, one row per request in progress, the oldest first: `app_id` (cleaned, see below), readable name (the app's `.desktop` `Name`, else the id), icon name (`Icon`, else empty), whether a preference may be kept for that id, then the preference the relay holds for that app: kind (`0` and empty texts when none; see below), output, window class, readable name, date (unix seconds), the request's id, the source types the app asked for (`types`) and the phase of the request (`phase`) |
+| `Answer(sb)` | `()`: `request` (an id from `PendingRequests`), `remember` (what the user chose in the picker). Accepted for a request that is being asked (phase 0) or in `Start` (phase 1), once; refused for one that waits for its turn (phase 2) |
 | `RememberedApps()` | `a(sssusssx)`: `app_id` (cleaned, see below), name, icon, kind, output, window class, readable name, saved at (unix seconds) |
 | `Revoke(s)` | `b`: whether there was a preference; also forgets the same-gesture memory |
 | `RevokeAll()` | `u`: how many preferences went |
-| property `version` | `u` = 3 (1 had neither the request id nor `Answer`; 2 had no `types` and no `phase`) |
+| property `version` | `u` = 4 (1 had neither the request id nor `Answer`; 2 had no `types` and no `phase`; 3 had no kinds 3 and 4) |
 
 No reply carries restore data or a token: the relay does not keep any on disk
 and never hands out the one in memory.
@@ -250,7 +296,45 @@ the question is malformed (unknown bits, or none), never a mask that could read
 as "anything". `phase` says which call the row is: 0, `SelectSources`, which is
 where xdph shows its picker, so a request waiting for the user's choice; 1,
 `Start`, the choice is made and the backend is starting the capture, so no
-picker is up for it. A picker takes the oldest row whose phase is 0.
+picker is up for it; 2, a `SelectSources` held back until the one before it has
+ended (see [The queue](#the-queue)), so no picker is up for it either. A picker
+is for the row whose phase is 0, of which there is at most one.
+
+**The preference's kind.** 1 is a monitor (`output` is its name), 2 a window
+(`window class` is its class), 3 a region of a screen and 4 a workspace; 0, with
+empty texts, is none. A **region** has the screen in `output` and its rectangle
+in the `window class` column, as `x,y,width,height`: four plain decimal numbers
+of logical pixels, separated by commas, no sign and no blank. A **workspace**
+has its name in `readable name` (and nothing in `output` and `window class`);
+its id is not in any reply, since xdph numbers workspaces for one picker
+request only. The columns are the same for every kind and in both methods; a
+client that does not know a kind should take it for no preference.
+
+### The queue
+
+xdph runs one picker at a time and gives its launcher no way to say which
+request it is serving. A launcher that took "the oldest request in the choice
+phase" could then put the second app's name and preselection on the first app's
+picker, and the answer for "remember" would land on the wrong request. So the
+relay hands xdph a single `SelectSources` at a time:
+
+- a request that arrives while another is with xdph is listed with phase 2 and
+  waits for the one before it to end. The wait is a future woken by the end of
+  the previous request; nothing is timed;
+- a request that ends, is closed while it waits, or whose frontend goes away
+  gives its turn on, so an abandoned request never holds the others up. One
+  closed while it waits is never sent to xdph and is answered as a cancelled
+  request is;
+- a queued request cannot be answered (`org.freedesktop.DBus.Error.Failed`,
+  `this request is not being asked yet`): no picker is up for it;
+- a request path that is already listed is refused
+  (`org.freedesktop.DBus.Error.InvalidArgs`) rather than replacing the row that
+  holds the turn;
+- a replayed request shows no picker, so it is not listed and not queued: it
+  goes to xdph at once.
+
+A launcher that meets two rows in phase 0 (a relay that does not queue) takes
+none and goes on without an app.
 
 **The app id is cleaned** before it is shown, like every other text these
 replies carry: control characters removed, at most 255 bytes, cut on a
@@ -336,8 +420,8 @@ a browser extension, a compromised app that merely finds the bus name and
 calls it.
 
 What an attacker who gets through gains at worst: the list of apps and what
-they were last shared with (a monitor name or a window class), the ability to
-make the picker show again (`Revoke`), and the ability to see which app is
+they were last shared with (a monitor name, a window class, a part of a screen
+or a workspace name), the ability to make the picker show again (`Revoke`), and the ability to see which app is
 being asked right now. A preselection the picker displays is a hint the user
 still has to validate: nothing in the relay turns a preference into a capture.
 Nothing it returns is a token.
@@ -354,8 +438,9 @@ a picker. A false `remember: false` erases a preference, the same nuisance as
 
 Compared with what it can already do as the same user:
 
-- Reading the file: the apps and the monitor names or window classes they
-  were last shared with. No restore data, no token, no image.
+- Reading the file: the apps and the monitor names, window classes, screen
+  parts or workspace names they were last shared with. No restore data, no
+  token, no image.
 - Writing the file or forging a preference: the relay reads the file only at
   start, and a preference only ever preselects an entry in a picker the user
   confirms. It cannot skip the picker.
@@ -451,7 +536,12 @@ answer only when the picker printed the remember flag `r`.
 
 - restore data with mode 2 in the answer: "remember" is on, the preference is
   written;
-- no restore data, or a lower mode: it is off, the preference is erased;
+- no restore data, or a lower mode: "remember" is off, and nothing changes. An
+  older preference stays: this exchange never said no (the launcher prints no
+  `r` flag when its `Answer` was refused or the relay was out of reach, and the
+  user was then never asked), so a failure or a refused caller must not wipe
+  what the user chose. A preference goes by an explicit "no" (`Answer(request,
+  false)`, from a caller the control interface lets in) or by `Revoke`;
 - a cancel, a refusal or no answer: nothing changes.
 
 The stock xdph picker does not ask the relay and preselects nothing.
@@ -471,12 +561,14 @@ data. The whole flow:
    the request.
 2. The picker calls `PendingRequests()`, finds the request, reads the
    preference of the asking app and preselects it (kind 1, the output; kind 2,
-   the window class). It always lets the user choose. The rows are oldest
-   first. A replayed request is never listed (it shows no picker). When several
-   requests are in progress the relay cannot tell from the list which one xdph
-   asked the picker about, so the picker takes the oldest row whose `phase` is
-   0 (waiting for the choice): a `Start` in progress is listed too, though xdph
-   shows no picker for it, and its rows say so.
+   the window class; kind 3, the screen and the rectangle; kind 4, the
+   workspace's name). It always lets the user choose. The rows are oldest
+   first. A replayed request is never listed (it shows no picker). The relay
+   hands xdph one `SelectSources` at a time (see [The queue](#the-queue)), so
+   the request xdph asked the picker about is the one row whose `phase` is 0
+   (waiting for the choice): a `Start` in progress and a request that waits
+   for its turn are listed too, though xdph shows no picker for them, and
+   their rows say so.
 3. The user chooses and ticks, or not, "remember" (the picker's own box).
 4. **Before printing anything**, the picker calls
    `Answer(request, remember)`. Once the picker prints its selection xdph
@@ -486,8 +578,8 @@ data. The whole flow:
    whatever the box said, then the rest of the line as xdph's picker protocol
    defines it. When it did not, it prints `[SELECTION]/…`.
 6. The relay reaches `Start`: `remember = true` writes the preference (the
-   chosen source, kind and output or class) when the `Start` succeeds;
-   `remember = false` erases the preference. The restore data xdph returns is
+   chosen source: kind and output, class, rectangle or workspace name) when the
+   `Start` succeeds; `remember = false` erases the preference, an explicit "no". The restore data xdph returns is
    kept in memory for the same gesture, 5 seconds, towards xdph only, and is
    never read as "remember". The `Start` answer to the app carries no restore
    token in either case.
@@ -510,28 +602,48 @@ side, the shell's socket on the other, and the relay's `Answer` in between.
 **What xdph does** (v1.5.0, read from its sources, not observed): for each
 `SelectSources` that needs a choice it runs `hyprland-share-picker` (found
 through its `PATH`) and waits for it, with no time limit, with `--allow-token`
-only when the box should start ticked. It gives two environment variables:
+only when the box should start ticked. It gives three environment variables:
 `XDPH_WINDOW_SHARING_LIST` (windows, `{handle}[HC>]{class}[HT>]{title}[HE>]{map}[HA>]`,
-the handle in decimal) and `XDPH_OUTPUT_SHARING_LIST`
-(screens, `{len}:{name}:{x}:{y}:{w}:{h};`). It reads one line of standard
-output, `[SELECTION]<flags>/<target>`: of the flags only `r` matters, and a
-missing `[SELECTION]` is a cancelled request. The exit code is ignored.
+the handle in decimal), `XDPH_OUTPUT_SHARING_LIST` (screens,
+`{len}:{name}:{x}:{y}:{w}:{h};`, the position and the size in logical pixels,
+the position possibly negative, `len` being the length of the name in bytes,
+since a name may hold a colon) and `XDPH_WORKSPACE_SHARING_LIST_V3`
+(workspaces, `{id}[HN>]{len}:{name}[HM>]{count}:` then, for each screen it is
+shown on, `{len}:{name}`, then `[HE>]`; the id is a number xdph makes up and
+means something for this request only). The third is optional: an xdph that
+does not give it, or has no workspace to offer, gives none. It reads one line of standard output, `[SELECTION]<flags>/<target>`: of
+the flags only `r` matters, and a missing `[SELECTION]` is a cancelled request.
+The exit code is ignored. The targets it accepts are `screen:<name>` (a screen
+on its list), `window:<handle>` (a window on its list), `workspace-id:<id>` (a
+non-zero id on its workspace list) and `region:<screen>@<x>,<y>,<w>,<h>` (a
+screen on its list, cut at the first `@`; four unsigned numbers, the width and
+the height not zero, none above 2^31 - 1).
 
 **What the launcher does**, in order:
 
-1. Reads its arguments and the two lists.
+1. Reads its arguments and the three lists (the workspace list may be absent
+   or empty: then there are no workspaces, and everything else works as it did).
+   It parses the screens with their rectangles and the workspaces with their
+   ids, to check the shell's answer against; the raw lists are forwarded
+   as they came.
 2. Connects to the shell's socket, `$XDG_RUNTIME_DIR/hyprnux-share-picker.sock`,
-   and checks the peer through the kernel (`SO_PEERCRED`): the same user, and
-   `/proc/<pid>/exe` is `/usr/bin/quickshell` (the same rule as [the caller
-   check](#who-may-call-it), the ` (deleted)` suffix included). The check is
-   made before the launcher sends anything, so nothing about the request goes
-   to a process that is not the shell.
-3. Asks the relay, if it is on the bus, for the oldest row of `PendingRequests`
-   whose phase is 0: the app's name and icon, the preference kept for it, the
+   within 2 seconds (the delay it also has for handing the shell a line: a
+   connection to a socket whose queue is full waits for room in it, and a frozen
+   shell must not keep xdph waiting), and checks the peer through the kernel
+   (`SO_PEERCRED`): the same user, and `/proc/<pid>/exe` is `/usr/bin/quickshell`
+   (the same rule as [the caller check](#who-may-call-it), the ` (deleted)`
+   suffix included). The check is made before the launcher sends anything, so
+   nothing about the request goes to a process that is not the shell.
+3. Asks the relay, if it is on the bus, for the row of `PendingRequests`
+   whose phase is 0 (there is at most one, see [The queue](#the-queue); with two
+   it takes none): the app's name and icon, the preference kept for it, the
    types it asked for, and whether "remember" may be offered. The launcher never
-   starts the relay (it asks the bus whether the name has an owner first). A
-   relay that is absent, or refuses the launcher, or has no such row, means: no
-   app, no preference, no "remember", the lists as they are.
+   starts the relay: it asks the bus whether the name has an owner first, and
+   both of its calls to the control interface carry the no-auto-start flag, so a
+   relay that exits between the check and a call is an error, not a service the
+   bus starts for it. A relay that is absent, or refuses the launcher, or has no
+   such row, means: no app, no preference, no "remember", the lists as they
+   are.
 4. Sends the shell one request (JSON, one line) and waits for its answer.
 5. Checks the choice against the lists, calls `Answer(request, remember)`, and
    only then prints the line.
@@ -542,28 +654,73 @@ not parse, is ignored.
 
 | From | Message |
 |------|---------|
-| launcher | `{"v":1,"id","tokenDefault":bool,"relay":bool,"types":u32,"app":{"name","icon"}\|null,"remembered":{"kind":"screen"\|"window","id":output,"windowClass":class}\|null,"outputs":raw,"windows":raw}` |
+| launcher | `{"v":1,"id","tokenDefault":bool,"relay":bool,"types":u32,"app":{"name","icon"}\|null,"remembered":REMEMBERED\|null,"outputs":raw,"windows":raw,"screens":[{"name","x","y","width","height"},...],"workspaces":[{"id","name","outputs":[name,...]},...]}` |
 | shell | `{"v":1,"id","shown":true}`, within 2 seconds of the request |
 | shell | then `{"v":1,"id","chosen":{"target","remember"}}`, or `{"v":1,"id","cancelled":true}`, or `{"v":1,"id","busy":true}` |
 | launcher | `{"v":1,"id","close":true}`: the launcher gives up, the shell closes its picker |
 
+`REMEMBERED` is what the relay keeps for the app, one of:
+
+| Preference | Shape |
+|------------|-------|
+| a screen | `{"kind":"screen","id":<screen name>,"windowClass":""}` |
+| a window | `{"kind":"window","id":"","windowClass":<class>}` |
+| a part of a screen | `{"kind":"region","output":<screen name>,"rect":[x,y,width,height]}` |
+| a workspace | `{"kind":"workspace","name":<workspace name>}` |
+
+The contract grows by additions only: every field the request had keeps its
+shape, `outputs` and `windows` are still the raw lists, and the first two
+preferences are written as they always were. The version stays 1.
+
 `relay` says whether `remember` can mean anything (a row was found and a
 preference may be kept for that app); `outputs` and `windows` are the two raw
-lists, which the shell parses and the launcher only forwards. `tokenDefault`
-is `--allow-token`. `types` is 0 when the relay did not say.
+lists, which the shell parses and the launcher only forwards. `screens` and
+`workspaces` are the screens and the workspaces the launcher parsed from xdph's
+lists, which are the ones it checks the answer against. A screen carries its
+logical rectangle (`x` and `y` may be negative; all four keys are left out for a
+screen whose geometry did not read, which takes no region). A workspace carries
+its `id`, which is good for this request only (the name is what stays the same
+from one request to the next), and the names of the screens it is shown on.
+`workspaces` is empty, and not absent, when xdph gave none. `tokenDefault` is
+`--allow-token`. `types` is 0 when the relay did not say.
 
-**The choice is validated.** The target is not trusted: it must hold no CR or
-LF and no more than 4096 bytes, and be `screen:<name>` with a name on the screen
-list, or `window:<digits>` with a handle on the window list, and nothing else
-(an app that asked for monitors only does not get a window). `Answer` is
-called first (the value is `remember` of the choice and whether the relay said
-it may be kept); the line is `[SELECTION]r/<target>` only if it succeeded, else
-`[SELECTION]/<target>`. A cancelled request prints nothing and exits 0. A
-choice that is not valid prints nothing, calls no `Answer` and exits 1.
+**The choice is validated.** The target is not trusted. It must hold no CR or
+LF and be no more than 4096 bytes, and be one of:
+
+- `screen:<name>`, with a name on the screen list;
+- `window:<digits>`, with a handle on the window list;
+- `region:<screen>@<x>,<y>,<width>,<height>`: the screen is on the list and its
+  size is known, the four numbers are plain decimal digits (no sign, no blank,
+  no zero in front of another digit), the width and the height are at least 1,
+  none is above 2^31 - 1, and the rectangle lies inside the screen
+  (`x + width` no more than its width and `y + height` no more than its height,
+  in checked arithmetic). The screen is the part before the first `@`, which is
+  where xdph cuts, so a screen whose name holds an `@` takes no region;
+- `workspace:<id>`, or `workspace-id:<id>` (xdph's own word), with a non-zero id
+  that is on the workspace list.
+
+and nothing else. What is printed for xdph is not the shell's text but a line
+built again from the values that were read: `region:<screen>@x,y,w,h` and
+`workspace-id:<id>`. A target that is not valid prints nothing.
+
+**Which kinds an app may be given** follows the types it asked for (`types`, 0
+when unknown, which allows all): a screen needs the monitor type (1), a window
+the window type (2), and a region or a workspace the monitor type (1) or the
+virtual type (4), since xdph announces both as a virtual source and they are
+screen content, which an app that asked for monitors may be given too. An app
+that asked for windows only gets neither a screen, a region nor a workspace,
+and one that asked for monitors only does not get a window.
+
+`Answer` is called first (the value is `remember` of the choice and whether the
+relay said it may be kept); the line is `[SELECTION]r/<target>` only if it
+succeeded, else `[SELECTION]/<target>`. A cancelled request prints nothing and
+exits 0. A choice that is not valid prints nothing, calls no `Answer` and exits
+1.
 
 **Fallbacks: sharing must always stay possible.** When the shell cannot take
-part (the socket is absent or refuses, the peer is not the shell, no
-acknowledgement in 2 seconds, `busy`, or the socket closes before the answer)
+part (the socket is absent or refuses, a connection that is not made in 2
+seconds, the peer is not the shell, no acknowledgement in 2 seconds, `busy`, or
+the socket closes before the answer)
 the launcher runs xdph's own picker, `/usr/bin/hyprland-share-picker`, by that
 absolute path (never found through `PATH`, which would find the launcher's own
 link), with the same arguments and the same environment. If that program is
@@ -578,8 +735,9 @@ two windows to deal with).
 go to standard error (the journal of xdph's service); anything that names an
 app, a window or a target only with `HYPRNUX_SCREENCAST_DEBUG=1`.
 
-**Test hooks.** Debug builds only (compiled out of release builds), read from
-the environment: `HYPRNUX_SCREENCAST_TEST_SHELL_EXE` (the program accepted as
+**Test hooks.** Debug builds only (compiled out of release builds, whose
+profile sets `debug-assertions = false` in `Cargo.toml` so that a change to the
+profiles cannot turn them on), read from the environment: `HYPRNUX_SCREENCAST_TEST_SHELL_EXE` (the program accepted as
 the shell, in place of quickshell), `HYPRNUX_SCREENCAST_TEST_ORIGINAL_PICKER`
 (the program run in place of `/usr/bin/hyprland-share-picker`) and
 `HYPRNUX_SCREENCAST_TEST_TIMEOUTS_MS` (relay, acknowledgement and choice
@@ -606,6 +764,24 @@ timeouts, in milliseconds).
   it](#who-may-call-it)), and what the interface does is small on purpose.
 - **A window title in the preference.** xdph's restore payload does not carry
   one; the class is what exists.
+- **A workspace id in the preference.** Not kept: xdph numbers the workspaces
+  of one picker request and the number means nothing the next time. The name
+  is what a user can recognize, and what the picker preselects by.
+- **A virtual source as an answer to a question with no type.** A question
+  whose types are 0 is also what a malformed one reads as, and a malformed
+  question must never match a grant; so a region or a workspace answers a
+  question for monitors or virtual sources, and a question with no type is
+  answered by nothing and remembers nothing. (The launcher, by contrast, reads
+  "unknown types" as "any kind", since it only checks what the shell chose
+  against the lists it was given.)
+- **Erasing a preference when no restore data came back.** Not taken: the
+  absence of restore data does not say the user declined (the launcher prints
+  no `r` flag when its `Answer` was refused or the relay was out of reach, and
+  the user was then never asked), so a failure or a caller that is refused would
+  wipe what the user chose. Only an explicit "no" or `Revoke` does.
+- **A new column or method for the new kinds of preference.** Not taken: kinds 3
+  and 4 reuse the columns of the rows (the rectangle in the window class
+  column), and the interface's version says it, so no signature changes.
 - **Reading "remember" from the restore data when our picker answers.**
   Rejected: our picker always asks xdph for restore data (the same-gesture
   replay needs it), so its presence says nothing about the user's wish. A
@@ -713,7 +889,6 @@ through xdph's `PATH` instead).
   relay only listens to broadcasts).
 - Whether the frontend falls back to the next backend when the relay is
   down; list `hyprland` after it and check on a live session.
-- Concurrent sessions that start before a choice completes (see above).
 - The `app_id` itself: the relay trusts the frontend's value, and a host app's
   value is forgeable.
 - What the frontend does with `persist_mode` 0 and no `restore_data` in a
@@ -733,9 +908,20 @@ through xdph's `PATH` instead).
   "remember"](#how-the-picker-says-remember) is tested with the launcher
   against a fake shell on a socket, a fake original picker and a fake backend
   that holds `SelectSources`, on a private bus. Whether xdph hands back restore
-  data for every selection that carries the flag `r`, and whether the oldest
-  row waiting for a choice is the request xdph is asking about when several are
-  in progress, are not observed here.
+  data for every selection that carries the flag `r`, and whether the one row
+  in phase 0 is always the request xdph is asking about (that xdph runs its
+  picker only for the `SelectSources` the relay forwarded, one at a time), are
+  not observed here.
+- A region and a workspace against a real xdph: that xdph announces both as a
+  virtual source, that its restore data holds `output` and a `(uuuu)`
+  `geometry` for a region and `workspace` (the name) for a workspace, and that
+  it takes the lines `region:<screen>@x,y,w,h` and `workspace-id:<id>`, are read
+  from its v1.5.0 sources and not observed. Nor is how a real shell draws and
+  answers for them.
+- The queue where a `Close` reaches a request just as its turn is granted, and
+  the no-auto-start flag on the launcher's two calls to the relay (a relay that
+  is simply absent is tested, a relay that exits between the check and a call
+  is not).
 - The launcher under a real xdph: that xdph runs it through the link and waits
   for it, that it accepts the line, that `/proc/<pid>/exe` of a program started
   through a link is the link's target, and the shell's side of the socket (the
