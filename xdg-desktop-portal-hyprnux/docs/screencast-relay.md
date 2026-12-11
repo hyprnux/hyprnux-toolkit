@@ -111,7 +111,7 @@ are two memories, both keyed by the app id the frontend gives:
 |-----------|--------|
 | empty `app_id`, or one that is not a plain desktop file id (`[A-Za-z0-9._+-]`, 255 bytes at most, no leading dot) | the picker shows; nothing is replayed or learned |
 | `types` or `multiple` differ from the question the last choice answered, or are malformed | the picker shows |
-| a same-app session opens less than 5 s after the user's choice, same question | the choice is replayed to xdph from memory (its restore data in `SelectSources`, `persist_mode` 2): no picker. The data goes to xdph only, never to the app |
+| a same-app session opens less than 5 s after the user's choice, same question | the choice is replayed to xdph from memory (its restore data in `SelectSources`, `persist_mode` 2): no picker, and it goes to xdph in its turn (see [The queue](#the-queue)). The data goes to xdph only, never to the app |
 | any other request of a host app (after 5 s, after a restart, any other time) | the picker shows, whatever the preference says |
 | the user chose in xdph's own picker (no `Answer`), with "remember" on (restore data with `persist_mode` 2 in the `Start` answer) | the preference is written (kind, output or window class, readable name, date; for a region its rectangle, for a workspace its name) |
 | the same, with "remember" off (no restore data, or a lower mode) | nothing changes: nobody said no, and an old preference stays. It goes only by an explicit "no" (`Answer(request, false)`) or by `Revoke` |
@@ -334,8 +334,17 @@ relay hands xdph a single `SelectSources` at a time:
 - a request path that is already listed is refused
   (`org.freedesktop.DBus.Error.InvalidArgs`) rather than replacing the row that
   holds the turn;
-- a replayed request shows no picker, so it is not listed and not queued: it
-  goes to xdph at once.
+- a replayed request shows no picker, so it has no row of its own and nothing
+  can be answered for it (`org.freedesktop.DBus.Error.InvalidArgs`), but it
+  takes its turn like any other: it waits for the requests ahead of it, and it
+  holds the turn while it is with xdph, so the ones that come behind it wait
+  for it. No `SelectSources` ever reaches xdph beside another, replayed or
+  not: there is a single place in the relay that sends one, and it sends it
+  with the turn. So a picker that xdph opens for whichever request is with it
+  can only be the one row in phase 0, and a launcher that xdph runs for a
+  replay finds no row in phase 0 and goes on without an app, as it does for a
+  `Start`. A replay that comes while a picker is up waits for the user's
+  choice there, like the others.
 
 A launcher that meets two rows in phase 0 (a relay that does not queue) takes
 none and goes on without an app.
@@ -567,8 +576,10 @@ data. The whole flow:
    preference of the asking app and preselects it (kind 1, the output; kind 2,
    the window class; kind 3, the screen and the rectangle; kind 4, the
    workspace's name). It always lets the user choose. The rows are oldest
-   first. A replayed request is never listed (it shows no picker). The relay
-   hands xdph one `SelectSources` at a time (see [The queue](#the-queue)), so
+   first. A replayed request is never listed (it shows no picker), though it
+   queues like the others. The relay
+   hands xdph one `SelectSources` at a time, replays included (see [The
+   queue](#the-queue)), so
    the request xdph asked the picker about is the one row whose `phase` is 0
    (waiting for the choice): a `Start` in progress and a request that waits
    for its turn are listed too, though xdph shows no picker for them, and

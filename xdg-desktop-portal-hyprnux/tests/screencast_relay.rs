@@ -3465,6 +3465,175 @@ fn pk14_a_request_closed_while_it_waits_never_reaches_the_backend_and_holds_nobo
     assert!(f.pending().is_empty());
 }
 
+/// Like [`close_request`], for a request the relay may not have exported yet:
+/// tried again until the relay has.
+fn close_when_exported(f: &Fixture, n: u32) {
+    f.wait_for("the relay to export the request", || {
+        f.frontend
+            .call_method(
+                Some(RELAY),
+                request(n).as_str(),
+                Some("org.freedesktop.impl.portal.Request"),
+                "Close",
+                &(),
+            )
+            .ok()
+            .map(|_| ())
+    });
+}
+
+/// The line the relay logs when it replays a choice.
+const REPLAY_LINE: &str = "replaying the same gesture's choice";
+
+#[test]
+fn pk18_a_replay_waits_for_its_turn_and_is_never_with_the_backend_beside_another_request() {
+    const OTHER_APP: &str = "org.example.Other";
+    let f = Fixture::start("pk18");
+    f.describe_app(OTHER_APP, "Streamer", "streamer-icon");
+    // The recorder has just chosen: its choice is the same gesture's, kept
+    // for a few seconds.
+    f.grant(4242, Remember::Transient);
+    f.share(1, APP, &[]).unwrap();
+
+    // The streamer is being asked (xdph's picker is up for it) when the
+    // recorder's next session comes inside the gesture. Its choice is
+    // replayed, so no picker shows for it and it has no row, but the backend
+    // must not have two `SelectSources` at once: the replay waits.
+    let (first, first_id) = f.select_held(3, OTHER_APP, &[]);
+    f.create(4, APP).unwrap();
+    f.held_handles.lock().unwrap().push(request(4));
+    let replay = f.select_in_background(4, APP, &[]);
+    f.wait_for("the replay's decision", || {
+        f.relay_log().contains(REPLAY_LINE).then_some(())
+    });
+    // Nothing is left to wait for once the relay has decided: give it the
+    // time to send the call, were it to send it.
+    thread::sleep(Duration::from_millis(400));
+    assert!(
+        f.calls("SelectSources")
+            .iter()
+            .all(|c| c.handle != request(4)),
+        "the backend was sent a replay while another request was asked"
+    );
+    assert_eq!(phases_of(&f), vec![(OTHER_APP.to_string(), 0)]);
+
+    // The picker xdph runs is for the streamer, whose row is the only one in
+    // the choice phase: its card names the streamer, and the answer lands on
+    // its request.
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose("screen:DP-2", true);
+        request
+    });
+    let ran = f.run_picker(&Run::new());
+    assert_eq!(ran.stdout, "[SELECTION]r/screen:DP-2\n", "{}", ran.stderr);
+    let card = shell.join().unwrap().unwrap();
+    assert_eq!(
+        card["app"],
+        json!({"name": "Streamer", "icon": "streamer-icon"})
+    );
+    let (_, message) = f.answer(&first_id, false).unwrap_err();
+    assert_eq!(message, "this request was already answered");
+
+    // The streamer's request ends: the replay has the turn and reaches the
+    // backend now, as a replay (the gesture's restore data, persist mode 2).
+    f.release_select(first);
+    f.start_call(3, OTHER_APP).unwrap();
+    let call = f.wait_for("the replay's turn", || {
+        f.calls("SelectSources")
+            .into_iter()
+            .find(|c| c.handle == request(4))
+    });
+    assert_eq!(token_in(&call), Some(4242), "{call:?}");
+    assert_eq!(call.persist_mode, Some(2));
+
+    // While the replay is with the backend nothing is listed, so a launcher
+    // that xdph ran for it would find no row: it never gets the streamer's
+    // (gone) or any other request's.
+    assert!(f.pending().is_empty());
+    let shell = f.serve_shell(|conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose("screen:DP-2", false);
+        request
+    });
+    let ran = f.run_picker(&Run::new());
+    assert_eq!(ran.stdout, "[SELECTION]/screen:DP-2\n", "{}", ran.stderr);
+    let card = shell.join().unwrap().unwrap();
+    assert_eq!(card["app"], Json::Null);
+    assert_eq!(card["relay"], json!(false));
+
+    // The backend lets the replay go and the exchange ends. The backend was
+    // sent the requests one after the other, in the order they came.
+    f.release_behind(4, replay);
+    f.start_call(4, APP).unwrap();
+    assert!(f.pending().is_empty());
+    let sent: Vec<_> = f
+        .calls("SelectSources")
+        .into_iter()
+        .map(|c| c.handle)
+        .collect();
+    assert_eq!(sent, vec![request(1), request(3), request(4)]);
+}
+
+#[test]
+fn pk19_a_replay_closed_while_it_waits_never_reaches_the_backend_and_holds_nobody_up() {
+    const OTHER_APP: &str = "org.example.Other";
+    const THIRD: &str = "org.example.Third";
+    let f = Fixture::start("pk19");
+    f.grant(4242, Remember::Transient);
+    f.share(1, APP, &[]).unwrap();
+    // The streamer is being asked, the recorder's replay waits behind it and
+    // a third request comes behind both.
+    let (first, _) = f.select_held(3, OTHER_APP, &[]);
+    f.create(4, APP).unwrap();
+    let replay = f.select_in_background(4, APP, &[]);
+    f.wait_for("the replay's decision", || {
+        f.relay_log().contains(REPLAY_LINE).then_some(())
+    });
+    let (third, third_id) = f.select_behind(5, THIRD, &[]);
+    assert_eq!(
+        phases_of(&f),
+        vec![(OTHER_APP.to_string(), 0), (THIRD.to_string(), 2)]
+    );
+
+    // The frontend closes the replay while it waits: its call returns, the
+    // backend never heard of it and is told nothing.
+    close_when_exported(&f, 4);
+    replay.join().unwrap().unwrap();
+    assert!(f
+        .calls("SelectSources")
+        .iter()
+        .all(|c| c.handle != request(4)));
+    assert!(f.closes().is_empty(), "{:?}", f.closes());
+    assert_eq!(
+        phases_of(&f),
+        vec![(OTHER_APP.to_string(), 0), (THIRD.to_string(), 2)]
+    );
+
+    // The streamer's request ends: the third has the turn, though the replay
+    // was ahead of it, and is sent to the backend.
+    f.release_select(first);
+    f.wait_for("the third's turn", || {
+        let listed = f
+            .pending()
+            .into_iter()
+            .any(|r| r.9 == third_id && r.11 == 0);
+        let sent = f
+            .calls("SelectSources")
+            .iter()
+            .any(|c| c.handle == request(5));
+        (listed && sent).then_some(())
+    });
+    assert!(f
+        .calls("SelectSources")
+        .iter()
+        .all(|c| c.handle != request(4)));
+    f.release_behind(5, third);
+    assert!(f.pending().is_empty());
+}
+
 // ---- the relay empties the restore tokens the portal stored, once
 
 fn store_with(tokens: &'static [&'static str], fail: StoreFail) -> Options {

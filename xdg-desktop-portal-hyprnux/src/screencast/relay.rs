@@ -213,15 +213,16 @@ impl SessionRec {
 /// picker can tell the one that is waiting for the user's choice from the
 /// others.
 ///
-/// The relay hands the backend one `SelectSources` at a time (a picker is
-/// bound to the request in its [`Phase::Choice`], and a launcher has no way to
-/// tell which request the backend is serving but that one): a request whose
-/// turn has not come is [`Phase::Queued`]. So at most one request is ever in
-/// `Choice`.
+/// The relay hands the backend one `SelectSources` at a time, whatever the
+/// request (a picker is bound to the request in its [`Phase::Choice`], and a
+/// launcher has no way to tell which request the backend is serving but that
+/// one): a request whose turn has not come is [`Phase::Queued`]. So at most
+/// one request is ever in `Choice`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     /// `SelectSources`: where xdph shows its picker, so the request that is
-    /// waiting for the choice.
+    /// waiting for the choice. A replayed request is in it too while it is
+    /// with the backend, though it is not listed.
     Choice,
     /// `Start`: the choice is made, the backend is starting the capture.
     Start,
@@ -253,6 +254,11 @@ struct Pending {
     /// its `types` is not a mask.
     types: u32,
     phase: Phase,
+    /// Whether `PendingRequests` shows it. A replayed request shows no
+    /// picker, so it has no row for one to take; it is in the queue all the
+    /// same, since the turn is what keeps a second `SelectSources` from
+    /// reaching the backend while another is there.
+    listed: bool,
     /// The app (or the frontend for it) closed the request while it waited
     /// for its turn: it is never handed to the backend.
     cancelled: bool,
@@ -645,8 +651,8 @@ impl Shared {
 
     /// Note that the `SelectSources` at `handle`, of the session at
     /// `session_path`, may be showing a picker for `app_id`: the request is
-    /// waiting for the user's choice. A replayed request shows none: callers
-    /// do not register it.
+    /// waiting for the user's choice, and it is listed. A replayed request
+    /// shows none and goes through [`Shared::add_replay`] instead.
     ///
     /// The backend is handed one such request at a time. This one is in
     /// [`Phase::Choice`] at once when nobody is ahead of it, and
@@ -659,7 +665,27 @@ impl Shared {
         app_id: &str,
         session_path: &str,
     ) -> Result<(), RelayError> {
-        self.register(handle, app_id, session_path, Phase::Queued)?;
+        self.enqueue(handle, app_id, session_path, true)
+    }
+
+    /// Like [`Shared::add_pending`], for a replayed `SelectSources`: it shows
+    /// no picker as a rule, so `PendingRequests` does not list it and nothing
+    /// can be answered for it. It queues like any other request and holds the
+    /// turn while it is with the backend: the backend must never have two
+    /// `SelectSources` at once, whatever they are, or a picker xdph opens for
+    /// either could be taken for the other's.
+    fn add_replay(&self, handle: &str, app_id: &str, session_path: &str) -> Result<(), RelayError> {
+        self.enqueue(handle, app_id, session_path, false)
+    }
+
+    fn enqueue(
+        &self,
+        handle: &str,
+        app_id: &str,
+        session_path: &str,
+        listed: bool,
+    ) -> Result<(), RelayError> {
+        self.register(handle, app_id, session_path, Phase::Queued, listed)?;
         let woken = advance_turn(&mut self.state());
         if let Some(waker) = woken {
             waker.wake();
@@ -695,7 +721,7 @@ impl Shared {
         app_id: &str,
         session_path: &str,
     ) -> Result<(), RelayError> {
-        self.register(handle, app_id, session_path, Phase::Start)
+        self.register(handle, app_id, session_path, Phase::Start, true)
     }
 
     fn register(
@@ -704,6 +730,7 @@ impl Shared {
         app_id: &str,
         session_path: &str,
         phase: Phase,
+        listed: bool,
     ) -> Result<(), RelayError> {
         let mut state = self.state();
         if state.pending.len() >= MAX_PENDING {
@@ -733,6 +760,7 @@ impl Shared {
                 seq,
                 types,
                 phase,
+                listed,
                 cancelled: false,
             },
         );
@@ -768,7 +796,7 @@ impl Shared {
         let Some((session, phase)) = state
             .pending
             .values()
-            .find(|p| p.id() == request)
+            .find(|p| p.listed && p.id() == request)
             .map(|p| (p.session.clone(), p.phase))
         else {
             return Err(RelayError::invalid_args("no such request"));
@@ -807,10 +835,12 @@ impl Shared {
         (name, found.icon)
     }
 
-    /// One row per request in progress, the oldest first.
+    /// One row per request in progress, the oldest first. A replayed request
+    /// has none: it shows no picker, so there is nothing a picker could read
+    /// or answer for it, though it queues like the others.
     pub fn pending_requests(&self) -> Vec<PendingRow> {
         let state = self.state();
-        let mut requests: Vec<_> = state.pending.values().collect();
+        let mut requests: Vec<_> = state.pending.values().filter(|p| p.listed).collect();
         requests.sort_by_key(|p| p.seq);
         let rows: Vec<_> = requests
             .into_iter()
@@ -1181,19 +1211,25 @@ impl ScreenCastRelay {
             .shared
             .plan_select(session_handle.as_str(), app_id, options);
         // A picker may show while the backend answers this call (xdph asks
-        // here, at `SelectSources`), unless the choice is replayed. A replayed
-        // request shows no picker, so it is neither listed nor queued: it goes
-        // to the backend at once.
-        let waiting = origin != Origin::Replay;
-        if waiting {
+        // here, at `SelectSources`), and a launcher can tell which request it
+        // is for only because one is with the backend at a time. So every
+        // `SelectSources` takes its turn, the replayed ones too: a replay shows
+        // no picker as a rule, so it has no row for one to take, but it must
+        // not be with the backend while another request is, or a picker xdph
+        // opens for either could land on the other's row. This is the only
+        // call to the backend's `SelectSources`, and it is made with the turn.
+        if origin == Origin::Replay {
+            self.shared
+                .add_replay(handle.as_str(), app_id, session_handle.as_str())?;
+        } else {
             self.shared
                 .add_pending(handle.as_str(), app_id, session_handle.as_str())?;
         }
         // Off the list, and its turn handed on, however this call ends.
-        let listed = waiting.then(|| PendingGuard {
+        let registered = PendingGuard {
             shared: &self.shared,
             handle: handle.to_string(),
-        });
+        };
         let result = match export_request(connection, &self.shared, handle.as_str(), &sender).await
         {
             Err(e) => Err(e),
@@ -1201,12 +1237,11 @@ impl ScreenCastRelay {
                 // One `SelectSources` is with the backend at a time: this one
                 // waits here for the ones before it. The request object is
                 // exported already, so a `Close` reaches it while it waits.
-                let has_turn = !waiting
-                    || Turn {
-                        shared: &self.shared,
-                        handle: handle.as_str(),
-                    }
-                    .await;
+                let has_turn = Turn {
+                    shared: &self.shared,
+                    handle: handle.as_str(),
+                }
+                .await;
                 let answer = if has_turn {
                     without_token(reply_of(
                         connection
@@ -1228,7 +1263,7 @@ impl ScreenCastRelay {
                 answer
             }
         };
-        drop(listed);
+        drop(registered);
         self.shared.finish_select(session_handle.as_str(), &result);
         result
     }
@@ -1880,6 +1915,70 @@ mod tests {
         assert!(!shared.cancel_queued("/r/1"));
         assert!(!shared.cancel_queued("/r/nothing"));
         assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Ready(true));
+    }
+
+    /// Session `i` of app `i`, and its replayed request `i`, registered.
+    fn enqueue_replay(shared: &Shared, i: u32) {
+        open(shared, &format!("/s/{i}"), &format!("org.example.App{i}"));
+        shared
+            .add_replay(
+                &format!("/r/{i}"),
+                &format!("org.example.App{i}"),
+                &format!("/s/{i}"),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_replayed_request_takes_its_turn_like_any_other_but_has_no_row() {
+        let shared = shared();
+        enqueue(&shared, 1);
+        enqueue_replay(&shared, 2);
+        enqueue(&shared, 3);
+        // The replay is not listed, though it is in the queue: the first is
+        // the only row in the choice phase and the third waits behind both.
+        assert_eq!(phases(&shared), vec![0, 2]);
+        assert_eq!(shared.state().pending.len(), 3);
+        let (second, third) = (fresh(), fresh());
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Pending);
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
+        // Nothing can be answered for it: no picker is up for a replay.
+        let error = shared.answer("req-2", true).unwrap_err();
+        assert_eq!(error.name, "org.freedesktop.DBus.Error.InvalidArgs");
+        assert_eq!(shared.state().sessions["/s/2"].answer, None);
+        // The first ends: the replay, which is older than the third, has the
+        // turn, and the third still waits: never two at the backend.
+        shared.remove_pending("/r/1");
+        assert!(second.is_up());
+        assert!(!third.is_up());
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Ready(true));
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
+        assert!(shared.pending_requests().iter().all(|r| r.11 == 2));
+        // The replay ends and the third gets the turn.
+        shared.remove_pending("/r/2");
+        assert!(third.is_up());
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Ready(true));
+        assert_eq!(phases(&shared), vec![0]);
+    }
+
+    #[test]
+    fn a_replayed_request_with_nobody_ahead_has_the_turn_at_once() {
+        let shared = shared();
+        enqueue_replay(&shared, 1);
+        enqueue(&shared, 2);
+        // The replay holds the turn with no row, and the one that comes
+        // behind it waits.
+        assert_eq!(poll_turn(&shared, "/r/1", &fresh()), Poll::Ready(true));
+        assert_eq!(phases(&shared), vec![2]);
+        // Closed while it waits, a replay is cancelled like any other and
+        // the turn is not held up.
+        enqueue_replay(&shared, 3);
+        assert!(shared.cancel_queued("/r/3"));
+        shared.remove_pending("/r/1");
+        assert_eq!(phases(&shared), vec![0]);
+        assert_eq!(poll_turn(&shared, "/r/3", &fresh()), Poll::Ready(false));
+        shared.remove_pending("/r/3");
+        assert_eq!(phases(&shared), vec![0]);
     }
 
     #[test]
