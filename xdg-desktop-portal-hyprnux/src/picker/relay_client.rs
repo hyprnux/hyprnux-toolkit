@@ -15,7 +15,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use zbus::blocking::Connection;
+use zbus::blocking::{Connection, Proxy};
+use zbus::proxy::MethodFlags;
 
 use crate::protocol::{App, Remembered};
 
@@ -158,21 +159,26 @@ impl Bus {
     }
 }
 
+/// A proxy on the relay's control interface.
+fn control_proxy(connection: &Connection) -> Result<Proxy<'static>, String> {
+    Proxy::new(connection, RELAY_NAME, RELAY_PATH, CONTROL_INTERFACE).map_err(|e| e.to_string())
+}
+
 impl Relay for Bus {
+    // Every call below carries `NoAutoStart`. `connect` found the relay
+    // running, but it may have gone since, and a call to its name must then
+    // fail, not make the bus start a relay for a picker to talk to.
     fn pending(&self) -> Result<Vec<Row>, String> {
         let connection = self.connection.clone();
         bounded(self.within, move || {
-            let reply = connection
-                .call_method(
-                    Some(RELAY_NAME),
-                    RELAY_PATH,
-                    Some(CONTROL_INTERFACE),
+            control_proxy(&connection)?
+                .call_with_flags::<_, _, Vec<Row>>(
                     "PendingRequests",
+                    MethodFlags::NoAutoStart.into(),
                     &(),
                 )
-                .map_err(|e| e.to_string())?;
-            let rows = reply.body().deserialize::<Vec<Row>>();
-            rows.map_err(|e| format!("unreadable list ({e})"))
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "the relay sent no reply".to_string())
         })
         .unwrap_or_else(|| Err("no answer in time".to_string()))
     }
@@ -181,12 +187,10 @@ impl Relay for Bus {
         let connection = self.connection.clone();
         let request = request.to_string();
         bounded(self.within, move || {
-            connection
-                .call_method(
-                    Some(RELAY_NAME),
-                    RELAY_PATH,
-                    Some(CONTROL_INTERFACE),
+            control_proxy(&connection)?
+                .call_with_flags::<_, _, ()>(
                     "Answer",
+                    MethodFlags::NoAutoStart.into(),
                     &(request.as_str(), remember),
                 )
                 .map(|_| ())
