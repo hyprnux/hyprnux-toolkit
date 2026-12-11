@@ -45,3 +45,12 @@ anyhow = "1"
 # the watch tests' folders and the private-bus fixture's config, state and
 # data homes, each removed when the test is done.
 hyprnux-appearance = { path = "../hyprnux-appearance", features = ["test-support"] }
+
+[profile.release]
+# Several test hooks widen what is trusted (one more program allowed to call
+# the relay, one more program allowed to hold the shell's socket, another
+# program in place of the original picker, other delays). They exist in
+# builds with debug assertions only. Release builds have those off already;
+# saying so keeps a change to the profiles from turning the hooks on in a
+# shipped binary.
+debug-assertions = false
