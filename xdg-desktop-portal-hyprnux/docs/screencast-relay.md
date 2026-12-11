@@ -91,11 +91,11 @@ from a claimed one.
   of an app inherit its unit.
 
 Apps launched from our dock, launcher, bar or notifications get a non-empty
-`app_id` when a desktop file of that id exists: the shell's launcher helper
-starts them in `app-hyprnux-<id>-<random>.scope`
-(`packages/hyprnux-launcher-helper/src/launch.rs`). Apps started by a
-compositor `exec`, a keybind or a terminal do not run in an `app-` unit of
-their own and have an empty id.
+`app_id` when a desktop file of that id exists: the Hyprnux desktop
+application launcher, which the shell uses for all of these, starts each app
+in its own systemd scope named `app-hyprnux-<id>-<random>.scope`. Apps
+started by a compositor `exec`, a keybind or a terminal do not run in an
+`app-` unit of their own and have an empty id.
 
 ## Decisions
 
