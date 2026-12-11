@@ -168,12 +168,22 @@ enum Remember {
     Permanent,
 }
 
+/// What the restore data of a grant says the source is: how xdph writes it
+/// for a screen, for a rectangle of a screen and for a workspace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Payload {
+    Monitor,
+    Region,
+    Workspace,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum StartMode {
     Grant {
         token: u64,
         remember: Remember,
         source_type: u32,
+        payload: Payload,
     },
     /// The user cancels in the picker.
     Cancel,
@@ -217,9 +227,38 @@ impl Future for YieldNow {
 }
 
 fn restore_value(token: u64) -> Value<'static> {
+    restore_value_of(Payload::Monitor, token)
+}
+
+/// The `(suv)` restore data of a grant. A region has its screen and a
+/// `(uuuu)` geometry (x, y, width, height: 10, 20, 300, 200), a workspace
+/// has its name; the id xdph gave it for the picker's request is not in it.
+fn restore_value_of(what: Payload, token: u64) -> Value<'static> {
     let mut payload: HashMap<String, Value<'static>> = HashMap::new();
-    payload.insert("output".to_string(), Value::from("DP-2".to_string()));
     payload.insert("token".to_string(), Value::from(token));
+    match what {
+        Payload::Monitor => {
+            payload.insert("output".to_string(), Value::from("DP-2".to_string()));
+        }
+        Payload::Region => {
+            payload.insert("output".to_string(), Value::from("DP-2".to_string()));
+            payload.insert(
+                "geometry".to_string(),
+                Value::Structure(
+                    StructureBuilder::new()
+                        .add_field(10u32)
+                        .add_field(20u32)
+                        .add_field(300u32)
+                        .add_field(200u32)
+                        .build()
+                        .unwrap(),
+                ),
+            );
+        }
+        Payload::Workspace => {
+            payload.insert("workspace".to_string(), Value::from("web".to_string()));
+        }
+    }
     Value::Structure(
         StructureBuilder::new()
             .add_field("hyprland".to_string())
@@ -392,6 +431,7 @@ impl Backend {
                 token,
                 remember,
                 source_type,
+                payload,
             } => {
                 let mut results = HashMap::new();
                 results.insert("streams".to_string(), owned(streams_value(source_type)));
@@ -404,7 +444,10 @@ impl Backend {
                             1
                         };
                         results.insert("persist_mode".to_string(), owned(Value::from(mode)));
-                        results.insert("restore_data".to_string(), owned(restore_value(token)));
+                        results.insert(
+                            "restore_data".to_string(),
+                            owned(restore_value_of(payload, token)),
+                        );
                     }
                 }
                 Ok((0, results))
@@ -631,6 +674,7 @@ impl Fixture {
             token: 1,
             remember: Remember::No,
             source_type: 1,
+            payload: Payload::Monitor,
         }));
         let held = Arc::new(Mutex::new(false));
         let held_select = Arc::new(Mutex::new(false));
@@ -884,6 +928,18 @@ impl Fixture {
             token,
             remember,
             source_type: 1,
+            payload: Payload::Monitor,
+        });
+    }
+
+    /// The backend gives a region of a screen or a workspace: a virtual
+    /// source, as xdph announces both.
+    fn grant_virtual(&self, token: u64, remember: Remember, payload: Payload) {
+        self.set_mode(StartMode::Grant {
+            token,
+            remember,
+            source_type: 4,
+            payload,
         });
     }
 
@@ -3607,4 +3663,269 @@ fn sr35_a_refused_answer_and_an_unticked_stock_picker_erase_no_preference() {
     *f.held_select.lock().unwrap() = false;
     waiter.join().unwrap().unwrap();
     assert_eq!(fs::read_to_string(f.state_file()).unwrap(), kept);
+}
+
+/// The entries of the state file, read as JSON.
+fn state_entries(f: &Fixture) -> Vec<Json> {
+    let text = fs::read_to_string(f.state_file()).unwrap();
+    let file: Json = serde_json::from_str(&text).unwrap();
+    assert_eq!(file["version"], 2, "{text}");
+    file["entries"].as_array().unwrap().clone()
+}
+
+#[test]
+fn sr36_a_region_is_kept_as_a_screen_and_a_rectangle_and_replayed_for_a_question_on_monitors() {
+    let mut f = Fixture::start("sr36");
+    f.grant_virtual(4242, Remember::Permanent, Payload::Region);
+    let (response, results) = f.share_with_picker(1, APP, &[], Some(true)).unwrap();
+    assert_eq!(response, 0);
+    assert_no_token(&results, "a region");
+
+    // The file says which screen and which rectangle, and nothing that grants
+    // access.
+    assert_eq!(mode_of(&f.state_file()), 0o600);
+    let entries = state_entries(&f);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["target_type"], 4);
+    assert_eq!(entries[0]["target_output"], "DP-2");
+    assert_eq!(entries[0]["target_class"], "");
+    assert_eq!(entries[0]["target_rect"], json!([10, 20, 300, 200]));
+    let text = fs::read_to_string(f.state_file()).unwrap();
+    for secret in ["token", "hyprland", "restore", "provider", "payload"] {
+        assert!(!text.contains(secret), "{secret} is on disk: {text}");
+    }
+    let rows = f.remembered();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (
+            rows[0].0.as_str(),
+            rows[0].3,
+            rows[0].4.as_str(),
+            rows[0].5.as_str()
+        ),
+        (APP, 3, "DP-2", "10,20,300,200")
+    );
+
+    // The same question a moment later is the same gesture, even though the
+    // source is a region and the question was about monitors.
+    f.grant_virtual(4343, Remember::Permanent, Payload::Region);
+    let select = f.select_only(2, APP, &[]);
+    assert_eq!(token_in(&select), Some(4242), "{select:?}");
+    let (response, results) = f.start_call(2, APP).unwrap();
+    assert_eq!(response, 0);
+    assert_no_token(&results, "a replayed region");
+
+    // After a restart nothing is replayed, and the picker is told the screen
+    // and the rectangle of last time.
+    f.restart_relay();
+    let (selecting, id) = f.select_held(3, APP, &[]);
+    let row = f
+        .pending()
+        .into_iter()
+        .find(|r| r.9 == id)
+        .expect("the request is listed");
+    assert_eq!(
+        (row.4, row.5.as_str(), row.6.as_str(), row.7.as_str()),
+        (3, "DP-2", "10,20,300,200", "DP-2 10,20,300,200")
+    );
+    f.release_select(selecting);
+    f.start_call(3, APP).unwrap();
+}
+
+#[test]
+fn sr37_a_workspace_is_kept_by_its_name_and_never_by_an_id() {
+    let mut f = Fixture::start("sr37");
+    let virtual_only = [("types", Value::from(4u32))];
+    f.grant_virtual(777, Remember::Permanent, Payload::Workspace);
+    f.share_with_picker(1, APP, &virtual_only, Some(true))
+        .unwrap();
+    let entries = state_entries(&f);
+    assert_eq!(entries.len(), 1);
+    let keys: std::collections::BTreeSet<&str> = entries[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "app_id",
+            "saved_at",
+            "target_class",
+            "target_name",
+            "target_output",
+            "target_type"
+        ]
+        .into_iter()
+        .collect(),
+        "a workspace adds no key: {entries:?}"
+    );
+    assert_eq!(entries[0]["target_type"], 4);
+    assert_eq!(entries[0]["target_name"], "web");
+    assert_eq!(entries[0]["target_output"], "");
+    let rows = f.remembered();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (
+            rows[0].3,
+            rows[0].4.as_str(),
+            rows[0].5.as_str(),
+            rows[0].6.as_str()
+        ),
+        (4, "", "", "web")
+    );
+
+    // The same question is the same gesture; another question is asked again.
+    assert_eq!(token_in(&f.select_only(2, APP, &virtual_only)), Some(777));
+    assert_eq!(f.select_only(3, APP, &[]).restore, None);
+
+    // After a restart the picker is told the name.
+    f.restart_relay();
+    let (selecting, id) = f.select_held(4, APP, &virtual_only);
+    let row = f
+        .pending()
+        .into_iter()
+        .find(|r| r.9 == id)
+        .expect("the request is listed");
+    assert_eq!(
+        (
+            row.4,
+            row.5.as_str(),
+            row.6.as_str(),
+            row.7.as_str(),
+            row.10
+        ),
+        (4, "", "", "web", 4)
+    );
+    f.release_select(selecting);
+    f.start_call(4, APP).unwrap();
+}
+
+#[test]
+fn sr38_a_region_answers_a_question_on_monitors_or_virtual_sources_and_never_one_on_windows_only() {
+    let f = Fixture::start("sr38");
+    f.grant_virtual(5, Remember::Permanent, Payload::Region);
+    // Windows only, and a question with no type at all: a region is not an
+    // answer to either, so nothing is kept and nothing is replayed.
+    for (n, types) in [(1, 2u32), (2, 0)] {
+        let options = [("types", Value::from(types))];
+        let (response, _) = f.share(n, APP, &options).unwrap();
+        assert_eq!(response, 0);
+        assert!(f.remembered().is_empty(), "types {types}");
+        assert_eq!(f.select_only(n + 10, APP, &options).restore, None);
+    }
+    // Monitors and windows asked for: it is one of the screens' content.
+    f.share(3, APP, &[("types", Value::from(3u32))]).unwrap();
+    let rows = f.remembered();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].3, rows[0].5.as_str()), (3, "10,20,300,200"));
+}
+
+#[test]
+fn sr39_a_file_written_before_regions_and_workspaces_is_read_in_full() {
+    let mut f = Fixture::start("sr39");
+    let dir = f.state_home.join("hyprnux");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    // The format as it was, a monitor and a window, plus entries of the
+    // virtual kind: a workspace and a region with its rectangle, and what an
+    // older relay could have left for a region, which has none.
+    fs::write(
+        f.state_file(),
+        r#"{"version":2,"entries":[
+            {"app_id":"org.example.A","target_type":1,"target_output":"DP-2",
+             "target_class":"","target_name":"DP-2","saved_at":1765324800},
+            {"app_id":"org.example.B","target_type":2,"target_output":"",
+             "target_class":"firefox","target_name":"firefox","saved_at":1765324700},
+            {"app_id":"org.example.C","target_type":4,"target_output":"DP-2",
+             "target_class":"","target_name":"DP-2 10,20,300,200",
+             "target_rect":[10,20,300,200],"saved_at":1765324600},
+            {"app_id":"org.example.D","target_type":4,"target_output":"DP-2",
+             "target_class":"","target_name":"DP-2","saved_at":1765324500},
+            {"app_id":"org.example.E","target_type":4,"target_output":"",
+             "target_class":"","target_name":"web","saved_at":1765324400}]}"#,
+    )
+    .unwrap();
+    fs::set_permissions(f.state_file(), fs::Permissions::from_mode(0o600)).unwrap();
+    f.restart_relay();
+    let rows: Vec<_> = f
+        .remembered()
+        .into_iter()
+        .map(|r| (r.0, r.3, r.4, r.5, r.6))
+        .collect();
+    let row = |app: &str, kind: u32, output: &str, class: &str, name: &str| {
+        (
+            app.to_string(),
+            kind,
+            output.to_string(),
+            class.to_string(),
+            name.to_string(),
+        )
+    };
+    assert_eq!(
+        rows,
+        vec![
+            row("org.example.A", 1, "DP-2", "", "DP-2"),
+            row("org.example.B", 2, "", "firefox", "firefox"),
+            row(
+                "org.example.C",
+                3,
+                "DP-2",
+                "10,20,300,200",
+                "DP-2 10,20,300,200"
+            ),
+            row("org.example.E", 4, "", "", "web"),
+        ],
+        "the region with no rectangle is the only one left out"
+    );
+    // The next write is the same format: version 2, nothing to migrate.
+    f.grant(1, Remember::Permanent);
+    f.share_with_picker(1, APP, &[], Some(true)).unwrap();
+    assert_eq!(state_entries(&f).len(), 5);
+}
+
+#[test]
+fn pk18_the_shell_is_told_the_region_or_the_workspace_the_user_chose_last_time() {
+    let mut f = Fixture::start("pk18");
+    for (n, payload, types, remembered, chosen, line) in [
+        (
+            1,
+            Payload::Region,
+            1u32,
+            json!({"kind": "region", "output": "DP-2", "rect": [10, 20, 300, 200]}),
+            "screen:HDMI-A-1",
+            "[SELECTION]r/screen:HDMI-A-1\n",
+        ),
+        (
+            3,
+            Payload::Workspace,
+            4,
+            json!({"kind": "workspace", "name": "web"}),
+            "workspace:11",
+            "[SELECTION]r/workspace-id:11\n",
+        ),
+    ] {
+        let options = [("types", Value::from(types))];
+        f.grant_virtual(1, Remember::Permanent, payload);
+        f.share_with_picker(n, APP, &options, Some(true)).unwrap();
+        // A new relay forgets the same gesture and reads the preference back.
+        f.restart_relay();
+        let (selecting, _) = f.select_held(n + 1, APP, &options);
+        let shell = f.serve_shell(move |conn| {
+            let request = conn.request();
+            conn.shown();
+            conn.chose(chosen, false);
+            request
+        });
+        let ran = f.run_picker(&Run::new());
+        assert_eq!(ran.stdout, line, "{}", ran.stderr);
+        let request = shell.join().unwrap().unwrap();
+        assert_eq!(request["remembered"], remembered);
+        // The workspaces and the screens the launcher read are in the same
+        // request, for the shell to choose among.
+        assert_eq!(request["workspaces"][0]["name"], "web");
+        f.release_select(selecting);
+        f.start_call(n + 1, APP).unwrap();
+    }
 }

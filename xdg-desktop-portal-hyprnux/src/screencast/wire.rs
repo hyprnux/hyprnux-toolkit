@@ -5,8 +5,9 @@
 //! The restore data is the backend's own: `(suv)` = provider, version of its
 //! format, private payload. The relay holds the payload (for a few seconds, in
 //! memory) as the bytes of its D-Bus serialization and only looks inside for
-//! two facts a user could read on screen: the output name and the window
-//! class, when the payload is a dictionary that has them.
+//! the facts a user could read on screen: the output name and the window
+//! class, for a region of a screen its rectangle, for a workspace its name,
+//! when the payload is a dictionary that has them.
 
 use std::collections::HashMap;
 
@@ -14,8 +15,9 @@ use zbus::zvariant::serialized::{Context, Data};
 use zbus::zvariant::{to_bytes, Endian, OwnedValue, StructureBuilder, Value};
 
 use crate::decision::{
-    is_one_known_type, Asked, Grant, Outcome, Persist, Restore, Target, MAX_PROVIDER_LEN,
-    MAX_RESTORE_DATA, MAX_TARGET_TEXT_LEN, SOURCE_MONITOR, SOURCE_WINDOW,
+    is_one_known_type, source_fits, Asked, Grant, Outcome, Persist, Rect, Restore, Target,
+    MAX_PROVIDER_LEN, MAX_RESTORE_DATA, MAX_TARGET_TEXT_LEN, SOURCE_MONITOR, SOURCE_VIRTUAL,
+    SOURCE_WINDOW,
 };
 
 /// `v` wrappers peeled off: a value inside `a{sv}` or a `v` field may be
@@ -147,10 +149,70 @@ fn payload_text(restore_data: &Value<'_>, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The rectangle under `geometry` in the private payload of a `(suv)` restore
+/// value: a structure of four unsigned integers (x, y, width, height). Best
+/// effort, like [`payload_text`]; whether it is something to share is for
+/// [`Rect::is_valid`].
+fn payload_geometry(restore_data: &Value<'_>) -> Option<Rect> {
+    let Value::Structure(structure) = plain(restore_data) else {
+        return None;
+    };
+    let Value::Dict(dict) = plain(structure.fields().get(2)?) else {
+        return None;
+    };
+    let (_, value) = dict.iter().find(|(k, _)| as_str(k) == Some("geometry"))?;
+    let Value::Structure(geometry) = plain(value) else {
+        return None;
+    };
+    let [x, y, width, height] = geometry.fields() else {
+        return None;
+    };
+    Some(Rect {
+        x: as_u32(x)?,
+        y: as_u32(y)?,
+        width: as_u32(width)?,
+        height: as_u32(height)?,
+    })
+}
+
+/// What a picker needs to find a virtual source again. The backend calls a
+/// rectangle of a screen and a workspace by the same type; they differ in the
+/// payload: a region has the screen (`output`) and its rectangle
+/// (`geometry`), a workspace has its name (`workspace`). Whatever has neither
+/// is a target nothing can be found by, and is not kept.
+fn virtual_target(restore_data: &Value<'_>) -> Target {
+    let clean = |text: Option<String>| clean_text(&text.unwrap_or_default(), MAX_TARGET_TEXT_LEN);
+    let output = clean(payload_text(restore_data, "output"));
+    let region = payload_geometry(restore_data)
+        .filter(|rect| rect.is_valid())
+        .filter(|_| !output.is_empty());
+    if let Some(rect) = region {
+        return Target {
+            kind: SOURCE_VIRTUAL,
+            name: clean_text(&format!("{output} {}", rect.text()), MAX_TARGET_TEXT_LEN),
+            output,
+            class: String::new(),
+            rect: Some(rect),
+        };
+    }
+    let name = clean(payload_text(restore_data, "workspace"));
+    Target {
+        kind: SOURCE_VIRTUAL,
+        output: String::new(),
+        class: String::new(),
+        name,
+        rect: None,
+    }
+}
+
 /// What a picker needs to find a source again, from the facts the backend
 /// gave: the output name (`output` of the restore payload, else the stream's
-/// `mapping_id` or `id` for a monitor) and the window class (`windowClass`).
+/// `mapping_id` or `id` for a monitor) and the window class (`windowClass`);
+/// for a virtual source, see [`virtual_target`].
 fn target_from(kind: u32, restore_data: &Value<'_>, stream_id: Option<String>) -> Target {
+    if kind == SOURCE_VIRTUAL {
+        return virtual_target(restore_data);
+    }
     let clean = |text: Option<String>| clean_text(&text.unwrap_or_default(), MAX_TARGET_TEXT_LEN);
     let output = clean(
         payload_text(restore_data, "output")
@@ -168,6 +230,7 @@ fn target_from(kind: u32, restore_data: &Value<'_>, stream_id: Option<String>) -
         output,
         class,
         name,
+        rect: None,
     }
 }
 
@@ -225,7 +288,7 @@ fn grant_from(results: &HashMap<String, OwnedValue>, asked: Asked) -> Option<(Gr
     let (source_type, id) = streams.remove(0);
     let target_type =
         source_type.or_else(|| is_one_known_type(asked.types).then_some(asked.types))?;
-    if !is_one_known_type(target_type) || asked.types & target_type == 0 {
+    if !is_one_known_type(target_type) || !source_fits(target_type, asked.types) {
         return None;
     }
     Some((
@@ -241,7 +304,6 @@ fn grant_from(results: &HashMap<String, OwnedValue>, asked: Asked) -> Option<(Gr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decision::SOURCE_VIRTUAL;
 
     fn dict(pairs: &[(&str, Value<'static>)]) -> Value<'static> {
         let map: HashMap<String, Value<'static>> = pairs
@@ -600,6 +662,196 @@ mod tests {
         assert_eq!(outcome(2, &res, monitor()), Outcome::Refused);
         assert_eq!(outcome(9, &res, monitor()), Outcome::Refused);
         assert_eq!(outcome(0, &res, monitor()), Outcome::Granted(None));
+    }
+
+    /// A restore value the way the backend writes it for a region (`output`
+    /// and a `(uuuu)` `geometry`) or a workspace (`workspace`), `extra` being
+    /// further keys of the payload.
+    fn virtual_restore(extra: &[(&str, Value<'static>)]) -> OwnedValue {
+        let mut pairs = vec![
+            ("withCursor", Value::from(true)),
+            ("timeIssued", Value::from(1_700_000_000u64)),
+            ("token", Value::from(42u64)),
+        ];
+        pairs.extend(extra.iter().cloned());
+        let structure = StructureBuilder::new()
+            .add_field("hyprland".to_string())
+            .add_field(3u32)
+            .append_field(Value::Value(Box::new(dict(&pairs))))
+            .build()
+            .unwrap();
+        OwnedValue::try_from(Value::Structure(structure)).unwrap()
+    }
+
+    fn geometry(x: u32, y: u32, width: u32, height: u32) -> Value<'static> {
+        Value::Structure(
+            StructureBuilder::new()
+                .add_field(x)
+                .add_field(y)
+                .add_field(width)
+                .add_field(height)
+                .build()
+                .unwrap(),
+        )
+    }
+
+    fn virtual_asked(types: u32) -> Asked {
+        Asked {
+            types,
+            multiple: false,
+        }
+    }
+
+    fn virtual_grant(restore: OwnedValue, asked: Asked) -> Option<Target> {
+        let res = results(
+            vec![stream(Some(SOURCE_VIRTUAL), None)],
+            Some(restore),
+            Some(2),
+        );
+        match outcome(0, &res, asked) {
+            Outcome::Granted(Some((grant, _))) => Some(grant.target),
+            Outcome::Granted(None) => None,
+            other => panic!("a grant or nothing is expected, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_region_grant_carries_its_screen_and_rectangle() {
+        let restore = virtual_restore(&[
+            ("output", Value::from("DP-2".to_string())),
+            ("geometry", geometry(10, 20, 300, 200)),
+        ]);
+        let target = virtual_grant(restore, virtual_asked(SOURCE_MONITOR)).expect("a grant");
+        assert_eq!(target.kind, SOURCE_VIRTUAL);
+        assert_eq!(target.output, "DP-2");
+        assert_eq!(
+            target.rect,
+            Some(Rect {
+                x: 10,
+                y: 20,
+                width: 300,
+                height: 200
+            })
+        );
+        assert!(target.class.is_empty());
+        assert!(target.is_region() && !target.is_workspace());
+        assert!(target.identifies());
+    }
+
+    #[test]
+    fn a_workspace_grant_carries_its_name_and_never_an_id() {
+        let restore = virtual_restore(&[("workspace", Value::from("web".to_string()))]);
+        let target = virtual_grant(restore, virtual_asked(SOURCE_VIRTUAL)).expect("a grant");
+        assert_eq!(target.kind, SOURCE_VIRTUAL);
+        assert_eq!(target.name, "web");
+        assert!(target.output.is_empty() && target.class.is_empty());
+        assert_eq!(target.rect, None);
+        assert!(target.is_workspace() && !target.is_region());
+        // The restore value is the backend's and is kept as it came.
+        let with_id = virtual_restore(&[
+            ("workspace", Value::from("web".to_string())),
+            ("workspaceId", Value::from(7u32)),
+        ]);
+        let kept = virtual_grant(with_id, virtual_asked(SOURCE_VIRTUAL)).expect("a grant");
+        assert_eq!(kept, target);
+    }
+
+    #[test]
+    fn a_region_with_a_geometry_that_makes_no_sense_is_not_something_to_find_again() {
+        let region = |geometry: Value<'static>| {
+            virtual_restore(&[
+                ("output", Value::from("DP-2".to_string())),
+                ("geometry", geometry),
+            ])
+        };
+        let cases = [
+            ("no width", geometry(0, 0, 0, 10)),
+            ("no height", geometry(0, 0, 10, 0)),
+            ("too wide", geometry(0, 0, 1 << 31, 10)),
+            ("too far", geometry(u32::MAX, 0, 10, 10)),
+            (
+                "not four numbers",
+                Value::Structure(
+                    StructureBuilder::new()
+                        .add_field(1u32)
+                        .add_field(2u32)
+                        .add_field(3u32)
+                        .build()
+                        .unwrap(),
+                ),
+            ),
+            (
+                "not unsigned",
+                Value::Structure(
+                    StructureBuilder::new()
+                        .add_field(1i32)
+                        .add_field(2i32)
+                        .add_field(3i32)
+                        .add_field(4i32)
+                        .build()
+                        .unwrap(),
+                ),
+            ),
+            ("not a structure", Value::from(5u32)),
+        ];
+        for (what, value) in cases {
+            let target = virtual_grant(region(value), virtual_asked(SOURCE_MONITOR))
+                .expect("the grant is still there for the gesture");
+            assert_eq!(target.rect, None, "{what}");
+            assert!(!target.is_region() && !target.identifies(), "{what}");
+        }
+        // A rectangle without a screen to be on is no region either.
+        let nameless = virtual_restore(&[("geometry", geometry(1, 2, 3, 4))]);
+        let target = virtual_grant(nameless, virtual_asked(SOURCE_MONITOR)).expect("a grant");
+        assert!(!target.is_region() && !target.identifies());
+    }
+
+    #[test]
+    fn a_virtual_source_answers_a_question_for_monitors_or_virtual_sources_only() {
+        let restore = || {
+            virtual_restore(&[
+                ("output", Value::from("DP-2".to_string())),
+                ("geometry", geometry(10, 20, 300, 200)),
+            ])
+        };
+        for asked in [
+            SOURCE_MONITOR,
+            SOURCE_VIRTUAL,
+            SOURCE_MONITOR | SOURCE_VIRTUAL,
+            SOURCE_MONITOR | SOURCE_WINDOW,
+            SOURCE_WINDOW | SOURCE_VIRTUAL,
+            SOURCE_MONITOR | SOURCE_WINDOW | SOURCE_VIRTUAL,
+        ] {
+            assert!(
+                virtual_grant(restore(), virtual_asked(asked)).is_some(),
+                "{asked}"
+            );
+        }
+        // Windows only, nothing, or a type nobody knows: not a grant.
+        for asked in [SOURCE_WINDOW, 0, 8, SOURCE_VIRTUAL | 8] {
+            assert!(
+                virtual_grant(restore(), virtual_asked(asked)).is_none(),
+                "{asked}"
+            );
+        }
+        // A monitor stream does not answer a question for virtual sources.
+        let res = results(
+            vec![stream(Some(SOURCE_MONITOR), None)],
+            Some(restore_value("DP-2")),
+            Some(2),
+        );
+        assert_eq!(
+            outcome(0, &res, virtual_asked(SOURCE_VIRTUAL)),
+            Outcome::Granted(None)
+        );
+    }
+
+    #[test]
+    fn a_virtual_source_with_neither_a_rectangle_nor_a_name_is_granted_but_not_kept() {
+        let target = virtual_grant(virtual_restore(&[]), virtual_asked(SOURCE_VIRTUAL))
+            .expect("a grant for the gesture");
+        assert_eq!(target.kind, SOURCE_VIRTUAL);
+        assert!(!target.is_region() && !target.is_workspace() && !target.identifies());
     }
 
     #[test]

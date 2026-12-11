@@ -10,9 +10,12 @@
 //! means nothing is remembered, never an error for the caller.
 //!
 //! It holds, per app: the app id, the type of the chosen target, its output
-//! name and window class, a readable name and the date. No restore data, no
-//! token, no image, no window content: nothing in it lets anyone obtain a
-//! capture, it only tells a picker what to preselect.
+//! name and window class, a readable name and the date; for a region of a
+//! screen also its rectangle (`target_rect`, an optional key that only a
+//! region has), and for a workspace its name (never its id, which lasts one
+//! picker request). No restore data, no token, no image, no window content:
+//! nothing in it lets anyone obtain a capture, it only tells a picker what to
+//! preselect.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -23,7 +26,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde_json::{json, Map, Value};
 
 use crate::decision::{
-    bound, Preference, Target, MAX_APP_ID_LEN, MAX_PREFERENCES, MAX_TARGET_TEXT_LEN,
+    bound, Preference, Rect, Target, MAX_APP_ID_LEN, MAX_PREFERENCES, MAX_TARGET_TEXT_LEN,
 };
 use crate::wire::clean_text;
 
@@ -253,14 +256,23 @@ pub fn encode(entries: &[Preference]) -> Vec<u8> {
     let list: Vec<Value> = entries
         .iter()
         .map(|e| {
-            json!({
+            let mut entry = json!({
                 "app_id": e.app_id,
                 "target_type": e.target.kind,
                 "target_output": e.target.output,
                 "target_class": e.target.class,
                 "target_name": e.target.name,
                 "saved_at": e.saved_at,
-            })
+            });
+            // Only a region has one; every other entry keeps the keys it
+            // always had, so a file with no region is the file it was.
+            if let (Some(rect), Some(map)) = (e.target.rect, entry.as_object_mut()) {
+                map.insert(
+                    "target_rect".to_string(),
+                    json!([rect.x, rect.y, rect.width, rect.height]),
+                );
+            }
+            entry
         })
         .collect();
     let mut bytes = serde_json::to_vec_pretty(&json!({
@@ -311,15 +323,37 @@ fn entry_from_json(value: &Value) -> Option<Preference> {
             output: text("target_output")?,
             class: text("target_class")?,
             name: text("target_name")?,
+            rect: rect_from_json(entry.get("target_rect"))?,
         },
         saved_at: entry.get("saved_at")?.as_u64()?,
     })
 }
 
+/// The optional `target_rect` of an entry: absent is no rectangle (the outer
+/// `Some`), four unsigned numbers are one, and anything else makes the whole
+/// entry unreadable (the outer `None`): a region read without its rectangle
+/// would preselect something the user did not pick.
+fn rect_from_json(value: Option<&Value>) -> Option<Option<Rect>> {
+    let Some(value) = value else {
+        return Some(None);
+    };
+    let numbers = value.as_array()?;
+    let [x, y, width, height] = numbers.as_slice() else {
+        return None;
+    };
+    let number = |n: &Value| n.as_u64().and_then(|n| u32::try_from(n).ok());
+    Some(Some(Rect {
+        x: number(x)?,
+        y: number(y)?,
+        width: number(width)?,
+        height: number(height)?,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::decision::{SOURCE_MONITOR, SOURCE_WINDOW};
+    use crate::decision::{SOURCE_MONITOR, SOURCE_VIRTUAL, SOURCE_WINDOW};
     use hyprnux_appearance::testing::ScratchDir;
     use std::os::unix::fs::PermissionsExt;
 
@@ -331,6 +365,7 @@ mod tests {
                 output: "DP-2".to_string(),
                 class: String::new(),
                 name: "DP-2".to_string(),
+                rect: None,
             },
             saved_at,
         }
@@ -344,9 +379,50 @@ mod tests {
                 output: String::new(),
                 class: "firefox".to_string(),
                 name: "firefox".to_string(),
+                rect: None,
             },
             saved_at,
         }
+    }
+
+    fn region_entry(app: &str, saved_at: u64) -> Preference {
+        Preference {
+            app_id: app.to_string(),
+            target: Target {
+                kind: SOURCE_VIRTUAL,
+                output: "DP-2".to_string(),
+                class: String::new(),
+                name: "DP-2 10,20,300,200".to_string(),
+                rect: Some(Rect {
+                    x: 10,
+                    y: 20,
+                    width: 300,
+                    height: 200,
+                }),
+            },
+            saved_at,
+        }
+    }
+
+    fn workspace_entry(app: &str, saved_at: u64) -> Preference {
+        Preference {
+            app_id: app.to_string(),
+            target: Target {
+                kind: SOURCE_VIRTUAL,
+                output: String::new(),
+                class: String::new(),
+                name: "web".to_string(),
+                rect: None,
+            },
+            saved_at,
+        }
+    }
+
+    /// The entry of a region as a JSON value, `rect` being its rectangle.
+    fn json_region(app: &str, rect: Value) -> Value {
+        json!({"app_id": app, "target_type": 4, "target_output": "DP-2",
+               "target_class": "", "target_name": "DP-2 10,20,300,200",
+               "target_rect": rect, "saved_at": 1})
     }
 
     /// An entry of the file, as a JSON value, for the tolerant-reading tests.
@@ -424,6 +500,132 @@ mod tests {
         .map(|s| s.to_string())
         .collect();
         assert_eq!(keys, expected);
+    }
+
+    #[test]
+    fn a_file_written_before_regions_and_workspaces_is_read_in_full() {
+        // Exactly what the version that had neither wrote, for a monitor and
+        // a window, with the same version number: both are read, with no
+        // rectangle, and nothing needs migrating.
+        let text = r#"{
+          "version": 2,
+          "entries": [
+            {
+              "app_id": "org.example.Recorder",
+              "target_type": 1,
+              "target_output": "DP-2",
+              "target_class": "",
+              "target_name": "DP-2",
+              "saved_at": 1765324800
+            },
+            {
+              "app_id": "org.example.Call",
+              "target_type": 2,
+              "target_output": "",
+              "target_class": "firefox",
+              "target_name": "firefox",
+              "saved_at": 1765324700
+            }
+          ]
+        }"#;
+        assert_eq!(
+            decode(text.as_bytes()),
+            vec![
+                entry("org.example.Recorder", 1_765_324_800),
+                window_entry("org.example.Call", 1_765_324_700),
+            ]
+        );
+        assert_eq!(FORMAT_VERSION, 2);
+    }
+
+    #[test]
+    fn a_region_keeps_its_rectangle_and_a_workspace_its_name() {
+        let entries = vec![
+            region_entry("r.r", 3),
+            workspace_entry("w.w", 2),
+            entry("m.m", 1),
+        ];
+        let bytes = encode(&entries);
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["version"], 2);
+        let by_app = |app: &str| {
+            json["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["app_id"] == app)
+                .unwrap()
+                .clone()
+        };
+        // The one new key is the region's, and a number each way.
+        assert_eq!(by_app("r.r")["target_rect"], json!([10, 20, 300, 200]));
+        assert_eq!(by_app("r.r")["target_type"], 4);
+        // A workspace is its name, with nothing of an id, and every other
+        // entry is written as it always was.
+        let workspace = by_app("w.w");
+        assert_eq!(workspace["target_name"], "web");
+        assert_eq!(workspace["target_output"], "");
+        assert!(workspace.get("target_rect").is_none());
+        assert!(by_app("m.m").get("target_rect").is_none());
+        let mut back = decode(&bytes);
+        back.sort_by_key(|e| std::cmp::Reverse(e.saved_at));
+        assert_eq!(back, entries);
+    }
+
+    #[test]
+    fn a_region_without_a_readable_rectangle_is_dropped_with_nothing_else() {
+        let mut no_rect = json_region("no.r", json!(null));
+        no_rect.as_object_mut().unwrap().remove("target_rect");
+        let doc = json!({"version": 2, "entries": [
+            json_entry("ok.one"),
+            json_region("good.r", json!([10, 20, 300, 200])),
+            // Missing, wrong shape, wrong numbers, empty or too big.
+            no_rect,
+            json_region("null.r", json!(null)),
+            json_region("str.r", json!("10,20,300,200")),
+            json_region("three.r", json!([10, 20, 300])),
+            json_region("five.r", json!([10, 20, 300, 200, 1])),
+            json_region("neg.r", json!([-1, 20, 300, 200])),
+            json_region("float.r", json!([10.5, 20, 300, 200])),
+            json_region("text.r", json!([10, "20", 300, 200])),
+            json_region("zero.r", json!([10, 20, 0, 200])),
+            json_region("big.r", json!([10, 20, 3_000_000_000u64, 200])),
+            json_region("huge.r", json!([10, 20, u64::MAX, 200])),
+            // A rectangle on a monitor is not a thing.
+            {
+                let mut monitor = json_entry("mon.r");
+                monitor["target_rect"] = json!([10, 20, 300, 200]);
+                monitor
+            },
+        ]});
+        let mut apps: Vec<String> = decode(doc.to_string().as_bytes())
+            .into_iter()
+            .map(|e| e.app_id)
+            .collect();
+        apps.sort();
+        assert_eq!(apps, vec!["good.r", "ok.one"]);
+    }
+
+    #[test]
+    fn a_virtual_entry_is_a_region_or_a_workspace_or_nothing() {
+        let workspace = |app: &str, output: &str, name: &str| {
+            json!({"app_id": app, "target_type": 4, "target_output": output,
+                   "target_class": "", "target_name": name, "saved_at": 1})
+        };
+        let doc = json!({"version": 2, "entries": [
+            workspace("web.w", "", "web"),
+            // What a relay that knew no rectangle could have written for a
+            // region: a screen and no rectangle. It cannot be found again.
+            workspace("old.r", "DP-2", "DP-2"),
+            // A workspace has no screen of its own; and no name, no entry.
+            workspace("on.w", "DP-2", "web"),
+            workspace("none.w", "", ""),
+        ]});
+        let apps: Vec<String> = decode(doc.to_string().as_bytes())
+            .into_iter()
+            .map(|e| e.app_id)
+            .collect();
+        assert_eq!(apps, vec!["web.w"]);
     }
 
     #[test]

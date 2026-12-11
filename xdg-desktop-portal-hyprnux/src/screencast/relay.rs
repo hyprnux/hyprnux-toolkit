@@ -52,7 +52,9 @@ use crate::wire;
 /// One row of `PendingRequests`: the app id, its readable name and icon,
 /// whether a preference may be kept for it, the preference it has (kind 0 and
 /// empty texts when none: kind, output, window class, readable name, date in
-/// unix seconds), the request's id (the relay's own opaque name for it, to
+/// unix seconds; kind 1 a monitor, 2 a window, 3 a region, whose rectangle
+/// `x,y,width,height` is in the window class column, 4 a workspace, whose
+/// name is the readable name), the request's id (the relay's own opaque name for it, to
 /// give back to `Answer`), the source types the app asked for (a mask of the
 /// portal's source types: 1 monitor, 2 window, 4 virtual; 0 when the request
 /// is malformed) and the phase the request is in ([`Phase::code`]).
@@ -826,13 +828,16 @@ impl Shared {
                 let (name, icon) = self.describe(&app_id);
                 let remember_allowed = is_trusted_app_id(&app_id);
                 let (kind, output, class, target_name, saved_at) = match preference {
-                    Some(p) => (
-                        p.target.kind,
-                        p.target.output,
-                        p.target.class,
-                        p.target.name,
-                        i64::try_from(p.saved_at).unwrap_or(i64::MAX),
-                    ),
+                    Some(p) => {
+                        let (kind, output, class, name) = p.target.row_columns();
+                        (
+                            kind,
+                            output,
+                            class,
+                            name,
+                            i64::try_from(p.saved_at).unwrap_or(i64::MAX),
+                        )
+                    }
                     None => (0, String::new(), String::new(), String::new(), 0),
                 };
                 (
@@ -860,14 +865,15 @@ impl Shared {
             .into_iter()
             .map(|e| {
                 let (name, icon) = self.describe(&e.app_id);
+                let (kind, output, class, target_name) = e.target.row_columns();
                 (
                     shown(&e.app_id),
                     name,
                     icon,
-                    e.target.kind,
-                    e.target.output,
-                    e.target.class,
-                    e.target.name,
+                    kind,
+                    output,
+                    class,
+                    target_name,
                     i64::try_from(e.saved_at).unwrap_or(i64::MAX),
                 )
             })
@@ -1536,6 +1542,7 @@ mod tests {
                     output: output.to_string(),
                     class: class.to_string(),
                     name: name.to_string(),
+                    rect: None,
                 },
                 restore: Restore {
                     provider: "hyprland".to_string(),

@@ -12,8 +12,10 @@
 //!   the same gesture and need no picker. Never written to a file, and the
 //!   restore data goes back to the backend only, never to an app.
 //! - the preference: what the user picked last time with "remember" on (the
-//!   kind of source, the output name or window class, a readable name, the
-//!   date). It never holds restore data and is never replayed: it is handed to
+//!   kind of source, the output name or window class, for a region its
+//!   rectangle on its screen, for a workspace its name, a readable name, the
+//!   date). It never holds restore data, nor a workspace's id (which lasts
+//!   one picker request), and is never replayed: it is handed to
 //!   the picker, which shows anyway and may preselect it. Written to a file.
 //!   Whether the user wanted it kept is the backend's answer (xdph's own
 //!   picker), or the explicit answer of a picker of ours ([`Origin::Answered`]).
@@ -120,8 +122,67 @@ pub struct Restore {
     pub data: Vec<u8>,
 }
 
+/// Whether a source of `source_type` is a coherent answer to a question that
+/// asked for the types `asked` (a mask).
+///
+/// A monitor or a window answers a question that asked for it. A virtual
+/// source is what the backend calls a region of a screen or a workspace, which
+/// is screen content: it answers a question that asked for virtual sources
+/// and also one that asked for monitors, which is how an app that wants "a
+/// screen" is offered them. A question that asked for windows only is never
+/// answered by one. A mask of 0 (a malformed question, which the relay never
+/// remembers anything for) answers nothing.
+pub fn source_fits(source_type: u32, asked: u32) -> bool {
+    let wanted = match source_type {
+        SOURCE_VIRTUAL => SOURCE_MONITOR | SOURCE_VIRTUAL,
+        other => other,
+    };
+    asked & wanted != 0
+}
+
+/// A rectangle of a screen, in the logical pixels the backend uses: where it
+/// starts on that screen and how big it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Rect {
+    /// Something to share: at least one pixel each way, and numbers the
+    /// backend itself accepts (a width or height above a signed 32-bit
+    /// integer is refused by it).
+    pub fn is_valid(self) -> bool {
+        const MOST: u32 = i32::MAX as u32;
+        self.width >= 1
+            && self.height >= 1
+            && [self.x, self.y, self.width, self.height]
+                .iter()
+                .all(|n| *n <= MOST)
+    }
+
+    /// `x,y,width,height`, plain decimal: how a row of the control interface
+    /// says it.
+    pub fn text(self) -> String {
+        format!("{},{},{},{}", self.x, self.y, self.width, self.height)
+    }
+}
+
+/// The kinds of preference a row of the control interface says: the first two
+/// are the source types of a monitor and a window, and a virtual source is
+/// told apart in a region and a workspace.
+pub const ROW_REGION: u32 = 3;
+pub const ROW_WORKSPACE: u32 = 4;
+
 /// The one source a choice picked, and what a picker needs to preselect it
 /// again. Facts a user could read on screen, nothing that grants access.
+///
+/// A virtual source is one of two things. A region: `output` is the screen it
+/// is on and `rect` where it is on that screen. A workspace: `name` is its
+/// name, and `output`, `class` and `rect` are empty (its id lasts for one
+/// picker request and is never kept).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Target {
     /// One of the three source types, exactly one bit.
@@ -130,22 +191,79 @@ pub struct Target {
     pub output: String,
     /// The window class, empty when the backend gave none.
     pub class: String,
-    /// Readable, best effort, may be empty.
+    /// Readable, best effort, may be empty. For a workspace, its name.
     pub name: String,
+    /// The rectangle of a region on `output`. Only a virtual source has one.
+    pub rect: Option<Rect>,
 }
 
 impl Target {
-    /// Whether this can be kept: one known type and bounded plain text.
+    /// A region of a screen: a virtual source with a rectangle.
+    pub fn is_region(&self) -> bool {
+        self.kind == SOURCE_VIRTUAL && self.rect.is_some()
+    }
+
+    /// A workspace: a virtual source that is neither on a screen of its own
+    /// nor a rectangle, and has the name a picker finds it by.
+    pub fn is_workspace(&self) -> bool {
+        self.kind == SOURCE_VIRTUAL
+            && self.rect.is_none()
+            && self.output.is_empty()
+            && self.class.is_empty()
+            && !self.name.is_empty()
+    }
+
+    /// Whether this can be kept: one known type, bounded plain text, and for a
+    /// virtual source one of the two shapes it can have.
     fn is_sane(&self) -> bool {
+        // A region has a screen and a rectangle that makes sense, and no
+        // window class; anything else virtual is a workspace or nothing.
+        let region = self.rect.is_some_and(Rect::is_valid)
+            && !self.output.is_empty()
+            && self.class.is_empty();
+        let shape = match self.kind {
+            SOURCE_VIRTUAL => region || self.is_workspace(),
+            _ => self.rect.is_none(),
+        };
         is_one_known_type(self.kind)
+            && shape
             && [&self.output, &self.class, &self.name]
                 .iter()
                 .all(|t| t.len() <= MAX_TARGET_TEXT_LEN && !t.chars().any(char::is_control))
     }
 
-    /// Whether a picker could find it again: an output or a window class.
+    /// Whether a picker could find it again: an output, a window class or a
+    /// workspace name.
     pub fn identifies(&self) -> bool {
-        !self.output.is_empty() || !self.class.is_empty()
+        !self.output.is_empty() || !self.class.is_empty() || self.is_workspace()
+    }
+
+    /// The target as the control interface's rows say it: the kind (1 a
+    /// monitor, 2 a window, 3 a region, 4 a workspace, 0 for a virtual source
+    /// that is none of the two), the output, the window class (for a region,
+    /// its rectangle in its place) and the readable name.
+    pub fn row_columns(&self) -> (u32, String, String, String) {
+        match self.rect {
+            Some(rect) if self.is_region() => (
+                ROW_REGION,
+                self.output.clone(),
+                rect.text(),
+                self.name.clone(),
+            ),
+            _ if self.is_workspace() => (
+                ROW_WORKSPACE,
+                String::new(),
+                String::new(),
+                self.name.clone(),
+            ),
+            _ if self.kind == SOURCE_VIRTUAL => (0, String::new(), String::new(), String::new()),
+            _ => (
+                self.kind,
+                self.output.clone(),
+                self.class.clone(),
+                self.name.clone(),
+            ),
+        }
     }
 }
 
@@ -160,13 +278,14 @@ pub struct Grant {
 
 impl Grant {
     /// Whether this grant may answer `asked`: the very same question, a
-    /// single granted type, and that type is among those asked. A wider
-    /// request never matches (it would hand out more than was granted).
+    /// single granted type, and that type fits the types asked (see
+    /// [`source_fits`]). A wider request never matches (it would hand out
+    /// more than was granted).
     pub fn covers(&self, asked: Asked) -> bool {
         asked.is_valid()
             && asked == self.asked
             && is_one_known_type(self.target.kind)
-            && asked.types & self.target.kind != 0
+            && source_fits(self.target.kind, asked.types)
     }
 }
 
@@ -467,7 +586,9 @@ impl Kept {
     /// window. Only for the very same question and target.
     fn refresh(&mut self, app_id: &str, grant: &Grant) {
         if let Some(gesture) = self.gestures.get_mut(app_id) {
-            if gesture.grant.asked == grant.asked && gesture.grant.target.kind == grant.target.kind
+            if gesture.grant.asked == grant.asked
+                && gesture.grant.target.kind == grant.target.kind
+                && gesture.grant.target.rect == grant.target.rect
             {
                 gesture.grant.restore = grant.restore.clone();
             }
@@ -499,6 +620,7 @@ mod tests {
             output: output.to_string(),
             class: String::new(),
             name: output.to_string(),
+            rect: None,
         }
     }
 
@@ -508,8 +630,36 @@ mod tests {
             output: String::new(),
             class: class.to_string(),
             name: class.to_string(),
+            rect: None,
         }
     }
+
+    fn region_target(output: &str, rect: Rect) -> Target {
+        Target {
+            kind: SOURCE_VIRTUAL,
+            output: output.to_string(),
+            class: String::new(),
+            name: format!("{output} {}", rect.text()),
+            rect: Some(rect),
+        }
+    }
+
+    fn workspace_target(name: &str) -> Target {
+        Target {
+            kind: SOURCE_VIRTUAL,
+            output: String::new(),
+            class: String::new(),
+            name: name.to_string(),
+            rect: None,
+        }
+    }
+
+    const RECT: Rect = Rect {
+        x: 10,
+        y: 20,
+        width: 300,
+        height: 200,
+    };
 
     fn grant(asked: Asked, target: Target, tag: u8) -> Grant {
         Grant {
@@ -654,7 +804,13 @@ mod tests {
             Outcome::Granted(None),
         ] {
             let mut kept = kept_after_choice(Persist::Always, t0);
-            assert!(kept.record(APP, Origin::Answered(false), outcome.clone(), at(t0, 100), 2000));
+            assert!(kept.record(
+                APP,
+                Origin::Answered(false),
+                outcome.clone(),
+                at(t0, 100),
+                2000
+            ));
             assert!(kept.preference(APP).is_none(), "{outcome:?}");
             // Nothing to erase any more: no change reported.
             assert!(!kept.record(APP, Origin::Answered(false), outcome, at(t0, 200), 3000));
@@ -1283,5 +1439,247 @@ mod tests {
         }
         assert!(is_trusted_app_id(&"a".repeat(MAX_APP_ID_LEN)));
         assert!(!is_trusted_app_id(&"a".repeat(MAX_APP_ID_LEN + 1)));
+    }
+
+    // -- regions and workspaces --
+
+    #[test]
+    fn a_virtual_source_fits_a_question_that_asked_for_monitors_or_virtual_sources() {
+        // A monitor and a window answer what asked for them, only.
+        assert!(source_fits(SOURCE_MONITOR, SOURCE_MONITOR));
+        assert!(source_fits(SOURCE_MONITOR, SOURCE_MONITOR | SOURCE_WINDOW));
+        assert!(!source_fits(SOURCE_MONITOR, SOURCE_WINDOW));
+        assert!(!source_fits(SOURCE_MONITOR, SOURCE_VIRTUAL));
+        assert!(source_fits(SOURCE_WINDOW, SOURCE_WINDOW));
+        assert!(!source_fits(SOURCE_WINDOW, SOURCE_MONITOR | SOURCE_VIRTUAL));
+        // A virtual source (a region or a workspace): monitors or virtual.
+        for asked in [
+            SOURCE_MONITOR,
+            SOURCE_VIRTUAL,
+            SOURCE_MONITOR | SOURCE_VIRTUAL,
+            SOURCE_MONITOR | SOURCE_WINDOW,
+            SOURCE_WINDOW | SOURCE_VIRTUAL,
+            KNOWN_TYPES,
+        ] {
+            assert!(source_fits(SOURCE_VIRTUAL, asked), "{asked}");
+        }
+        // Not for windows only, nor for a malformed question.
+        assert!(!source_fits(SOURCE_VIRTUAL, SOURCE_WINDOW));
+        assert!(!source_fits(SOURCE_VIRTUAL, 0));
+        assert!(!source_fits(SOURCE_VIRTUAL, 8));
+        assert!(!source_fits(SOURCE_MONITOR, 0));
+    }
+
+    #[test]
+    fn a_region_or_a_workspace_covers_the_same_question_only() {
+        let region = grant(asked(SOURCE_MONITOR, false), region_target("DP-2", RECT), 4);
+        // An app that asked for monitors is answered by a region it was given.
+        assert!(region.covers(asked(SOURCE_MONITOR, false)));
+        // Not another question, and not one that asked for windows.
+        assert!(!region.covers(asked(SOURCE_MONITOR | SOURCE_WINDOW, false)));
+        assert!(!region.covers(asked(SOURCE_MONITOR, true)));
+        assert!(!region.covers(asked(SOURCE_WINDOW, false)));
+        let workspace = grant(asked(SOURCE_VIRTUAL, false), workspace_target("web"), 5);
+        assert!(workspace.covers(asked(SOURCE_VIRTUAL, false)));
+        assert!(!workspace.covers(asked(SOURCE_WINDOW, false)));
+        // A grant made for windows only never covers a virtual source's
+        // question the other way round either.
+        let mut odd = grant(asked(SOURCE_WINDOW, false), region_target("DP-2", RECT), 6);
+        assert!(!odd.covers(asked(SOURCE_WINDOW, false)));
+        odd.target = workspace_target("web");
+        assert!(!odd.covers(asked(SOURCE_WINDOW, false)));
+    }
+
+    #[test]
+    fn a_region_is_kept_as_a_preference_with_its_screen_and_rectangle() {
+        let t0 = Instant::now();
+        let mut kept = Kept::default();
+        let region = grant(asked(SOURCE_MONITOR, false), region_target("DP-2", RECT), 4);
+        assert!(kept.record(
+            APP,
+            Origin::Fresh,
+            Outcome::Granted(Some((region, Persist::Always))),
+            t0,
+            1000,
+        ));
+        let pref = kept.preference(APP).expect("a preference");
+        assert_eq!(pref.target, region_target("DP-2", RECT));
+        assert!(pref.target.is_region() && !pref.target.is_workspace());
+        // The control interface's rows say it as a kind, the screen and the
+        // rectangle in the place of a window class.
+        assert_eq!(
+            pref.target.row_columns(),
+            (
+                ROW_REGION,
+                "DP-2".to_string(),
+                "10,20,300,200".to_string(),
+                "DP-2 10,20,300,200".to_string()
+            )
+        );
+        // The same gesture serves the same question, with its restore data.
+        assert_eq!(
+            replayed(&kept.decide(APP, asked(SOURCE_MONITOR, false), at(t0, 1))),
+            Some(4)
+        );
+    }
+
+    #[test]
+    fn a_workspace_is_kept_as_a_preference_by_its_name_alone() {
+        let t0 = Instant::now();
+        let mut kept = Kept::default();
+        let workspace = grant(asked(SOURCE_VIRTUAL, false), workspace_target("web"), 5);
+        assert!(kept.record(
+            APP,
+            Origin::Answered(true),
+            Outcome::Granted(Some((workspace, Persist::Session))),
+            t0,
+            1000,
+        ));
+        let pref = kept.preference(APP).expect("a preference");
+        assert_eq!(pref.target, workspace_target("web"));
+        assert!(pref.target.is_workspace() && !pref.target.is_region());
+        assert!(pref.target.identifies());
+        assert_eq!(
+            pref.target.row_columns(),
+            (
+                ROW_WORKSPACE,
+                String::new(),
+                String::new(),
+                "web".to_string()
+            )
+        );
+        // A monitor and a window keep the columns they always had.
+        assert_eq!(
+            monitor_target("DP-2").row_columns(),
+            (
+                SOURCE_MONITOR,
+                "DP-2".to_string(),
+                String::new(),
+                "DP-2".to_string()
+            )
+        );
+        assert_eq!(
+            window_target("firefox").row_columns(),
+            (
+                SOURCE_WINDOW,
+                String::new(),
+                "firefox".to_string(),
+                "firefox".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_virtual_source_that_is_neither_a_region_nor_a_workspace_keeps_no_preference() {
+        let rect = |width, height| Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        // A region that also says it is a window's.
+        let mut with_class = region_target("DP-2", RECT);
+        with_class.class = "firefox".to_string();
+        // A workspace that also has a screen.
+        let mut on_a_screen = workspace_target("web");
+        on_a_screen.output = "DP-2".to_string();
+        // A rectangle on a monitor or a window is not a thing.
+        let mut monitor = monitor_target("DP-2");
+        monitor.rect = Some(RECT);
+        let mut window = window_target("firefox");
+        window.rect = Some(RECT);
+        let cases = vec![
+            // A region without a screen, or with an empty or huge rectangle.
+            region_target("", RECT),
+            region_target("DP-2", rect(0, 10)),
+            region_target("DP-2", rect(10, 0)),
+            region_target("DP-2", rect(u32::MAX, 10)),
+            region_target("DP-2", rect(10, 1 << 31)),
+            with_class,
+            // What an older relay may have written for a region: a screen
+            // and no rectangle. It cannot be found again as a region.
+            Target {
+                kind: SOURCE_VIRTUAL,
+                output: "DP-2".to_string(),
+                class: String::new(),
+                name: "DP-2".to_string(),
+                rect: None,
+            },
+            // A workspace with no name.
+            workspace_target(""),
+            on_a_screen,
+            monitor,
+            window,
+        ];
+        for target in cases {
+            let t0 = Instant::now();
+            let mut kept = Kept::default();
+            let granted = grant(
+                asked(SOURCE_VIRTUAL | SOURCE_MONITOR, false),
+                target.clone(),
+                7,
+            );
+            kept.record(
+                APP,
+                Origin::Fresh,
+                Outcome::Granted(Some((granted, Persist::Always))),
+                t0,
+                1000,
+            );
+            assert!(kept.preferences().is_empty(), "{target:?}");
+        }
+    }
+
+    #[test]
+    fn a_region_or_a_workspace_that_is_in_a_file_is_read_back_whole_or_not_at_all() {
+        let good = [
+            Preference {
+                app_id: "a.a".to_string(),
+                target: region_target("DP-2", RECT),
+                saved_at: 3,
+            },
+            Preference {
+                app_id: "b.b".to_string(),
+                target: workspace_target("web"),
+                saved_at: 2,
+            },
+            Preference {
+                app_id: "c.c".to_string(),
+                target: monitor_target("DP-2"),
+                saved_at: 1,
+            },
+        ];
+        let bad = Preference {
+            app_id: "d.d".to_string(),
+            target: region_target("DP-2", Rect { width: 0, ..RECT }),
+            saved_at: 9,
+        };
+        let kept = bound(good.iter().cloned().chain([bad]).collect());
+        assert_eq!(kept, good.to_vec());
+    }
+
+    #[test]
+    fn the_rectangle_reads_as_plain_numbers() {
+        assert_eq!(RECT.text(), "10,20,300,200");
+        assert!(RECT.is_valid());
+        let most = i32::MAX as u32;
+        assert!(Rect {
+            x: most,
+            y: most,
+            width: most,
+            height: most
+        }
+        .is_valid());
+        assert!(!Rect {
+            width: most + 1,
+            ..RECT
+        }
+        .is_valid());
+        assert!(!Rect {
+            x: most + 1,
+            ..RECT
+        }
+        .is_valid());
+        assert!(!Rect { height: 0, ..RECT }.is_valid());
     }
 }

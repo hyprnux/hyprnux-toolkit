@@ -51,12 +51,15 @@ async fn allow(header: &Header<'_>, connection: &Connection) -> Result<(), Relay
 
 #[interface(name = "org.freedesktop.impl.portal.desktop.hyprnux.ScreenCastRelay")]
 impl Control {
-    /// 3: `PendingRequests` rows also say the source types the app asked for
-    /// and the phase of the request, after the request's id. (2: rows carry
-    /// the request's id and `Answer` exists; version 1 had neither.)
+    /// 4: a preference can be a region of a screen or a workspace (kinds 3
+    /// and 4 of the rows of `PendingRequests` and `RememberedApps`); the
+    /// columns are the same. (3: `PendingRequests` rows also say the source
+    /// types the app asked for and the phase of the request, after the
+    /// request's id. 2: rows carry the request's id and `Answer` exists;
+    /// version 1 had neither.)
     #[zbus(property(emits_changed_signal = "const"), name = "version")]
     fn version(&self) -> u32 {
-        3
+        4
     }
 
     /// The requests that may be showing a picker right now, the oldest first:
@@ -70,8 +73,12 @@ impl Control {
     /// `remember_allowed` is false for an app id the relay will never keep a
     /// preference for (empty or malformed). The preference is what the user
     /// chose last time with "remember" on: kind 1 (a monitor, `output` is its
-    /// name) or 2 (a window, `class` is its class); kind 0 and empty texts
-    /// when there is none, and the date is in unix seconds. A picker may
+    /// name), 2 (a window, `class` is its class), 3 (a region of a screen,
+    /// `output` is the screen and `class` holds its rectangle as
+    /// `x,y,width,height`, four plain decimal numbers) or 4 (a workspace,
+    /// whose name is the readable name; its id lasts for one picker request
+    /// and is never kept); kind 0 and empty texts when there is none, and the
+    /// date is in unix seconds. A picker may
     /// preselect it and must still let the user choose. The relay never skips
     /// the picker for it, and the app is not told anything about it.
     /// `request` is the relay's own opaque name for the request (never the
@@ -122,7 +129,9 @@ impl Control {
 
     /// The apps a preference is kept for: `(app_id, readable name, icon,
     /// kind, output, window class, readable target name, saved at)`, the date
-    /// in unix seconds.
+    /// in unix seconds. The kinds and what the columns hold are those of the
+    /// preference of `PendingRequests` (1 a monitor, 2 a window, 3 a region
+    /// of a screen, 4 a workspace).
     async fn remembered_apps(
         &self,
         #[zbus(header)] header: Header<'_>,
