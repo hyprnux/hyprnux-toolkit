@@ -3398,3 +3398,40 @@ fn sr34_without_debug_mode_that_failure_is_not_journaled() {
         f.relay_log()
     );
 }
+
+#[test]
+fn sr35_a_refused_answer_and_an_unticked_stock_picker_erase_no_preference() {
+    let mut f = Fixture::start_with(
+        "sr35",
+        Options {
+            listed: false,
+            ..Options::default()
+        },
+    );
+    // xdph's own picker, with "remember" ticked: the preference is written.
+    f.grant(4242, Remember::Permanent);
+    f.share(1, APP, &[]).unwrap();
+    let kept = fs::read_to_string(f.state_file()).unwrap();
+    assert!(kept.contains(APP) && kept.contains("DP-2"), "{kept}");
+
+    // A new relay, and the same app is asked again. The caller is not one the
+    // relay lets in, so its `no` is refused; the backend then returns no
+    // restore data, as it does for a picker that was told nothing (and for
+    // xdph's own, unticked). Nobody said no: the preference stays.
+    f.restart_relay();
+    f.grant(4343, Remember::No);
+    *f.held_select.lock().unwrap() = true;
+    let waiter = f.share_in_background(2, APP);
+    f.wait_for("the backend's SelectSources", || {
+        f.calls("SelectSources")
+            .into_iter()
+            .find(|c| c.handle == request(2))
+    });
+    assert_eq!(
+        f.answer("req-1", false).unwrap_err().0,
+        "org.freedesktop.DBus.Error.AccessDenied"
+    );
+    *f.held_select.lock().unwrap() = false;
+    waiter.join().unwrap().unwrap();
+    assert_eq!(fs::read_to_string(f.state_file()).unwrap(), kept);
+}

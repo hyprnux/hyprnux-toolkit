@@ -330,12 +330,20 @@ impl Kept {
     ///
     /// Whether the user wants it remembered is, for a choice made in a picker
     /// that said nothing explicit (`Origin::Fresh`), the backend's answer:
-    /// restore data with `persist_mode` 2 means the user ticked it, anything
-    /// else means not. When a picker of ours answered (`Origin::Answered`),
-    /// its answer decides and the backend's `persist_mode` only says whether
-    /// the restore data may serve the same gesture. Only a choice the user made
-    /// (`Fresh` or `Answered`) writes or erases a preference; a cancelled or
-    /// failed `Start` (and with it the answer) teaches nothing.
+    /// restore data with `persist_mode` 2 means the user ticked it. When a
+    /// picker of ours answered (`Origin::Answered`), its answer decides and the
+    /// backend's `persist_mode` only says whether the restore data may serve
+    /// the same gesture.
+    ///
+    /// A preference is written by a "yes" and erased only by an explicit "no"
+    /// (`Answered(false)`, which only a caller the control interface lets in
+    /// can give) or by [`Kept::revoke`]. An exchange nobody answered never
+    /// erases one: the absence of restore data does not say the user declined
+    /// (the launcher prints no `r` flag when its `Answer` was refused or the
+    /// relay was out of reach, and the user was then never asked), so reading
+    /// it as a "no" would let a failure, or a caller that is refused, wipe
+    /// what the user chose. A cancelled or failed `Start` (and with it the
+    /// answer) teaches nothing.
     pub fn record(
         &mut self,
         app_id: &str,
@@ -355,21 +363,24 @@ impl Kept {
                 if persist != Persist::Never {
                     self.put_gesture(app_id, grant.clone(), now);
                 }
-                let remember = match origin {
-                    Origin::Answered(remember) => remember,
-                    _ => persist == Persist::Always,
-                };
-                if remember {
-                    self.put_preference(app_id, grant.target, wall)
-                } else {
-                    self.forget_preference(app_id)
+                match origin {
+                    Origin::Answered(true) => self.put_preference(app_id, grant.target, wall),
+                    Origin::Answered(false) => self.forget_preference(app_id),
+                    // Nobody said no: a tick keeps the choice, anything else
+                    // leaves the older preference as it is.
+                    _ if persist == Persist::Always => {
+                        self.put_preference(app_id, grant.target, wall)
+                    }
+                    _ => false,
                 }
             }
-            // Granted with no restore data: nothing says what was picked, so
-            // an older preference no longer says what the user picked.
-            (Origin::Fresh | Origin::Answered(_), Outcome::Granted(None)) => {
-                self.forget_preference(app_id)
-            }
+            // Granted with no restore data, after an answer: nothing says what
+            // was picked, so an older preference no longer says what the user
+            // picked, whatever the answer was.
+            (Origin::Answered(_), Outcome::Granted(None)) => self.forget_preference(app_id),
+            // Granted with no restore data and nobody having answered: nothing
+            // is learned, nothing is erased.
+            (Origin::Fresh, Outcome::Granted(None)) => false,
             // A cancel or a refusal: nothing learned, nothing erased.
             (Origin::Fresh | Origin::Answered(_), Outcome::Cancelled | Outcome::Refused) => false,
             (Origin::Replay, Outcome::Granted(Some((grant, _)))) => {
@@ -599,23 +610,58 @@ mod tests {
     }
 
     #[test]
-    fn remember_off_erases_the_preference() {
+    fn an_exchange_nobody_answered_never_erases_a_preference() {
         let t0 = Instant::now();
         // Granted with a transient answer, with mode 0, or with no restore
-        // data at all: the user did not tick remember this time.
+        // data at all: no restore data does not say the user declined (our
+        // launcher sends no flag when its answer was refused), so the older
+        // preference stays, and nothing is reported as changed.
         for outcome in [
             Outcome::Granted(Some((monitor_grant(), Persist::Session))),
             Outcome::Granted(Some((monitor_grant(), Persist::Never))),
             Outcome::Granted(None),
         ] {
             let mut kept = kept_after_choice(Persist::Always, t0);
-            assert!(kept.preference(APP).is_some());
-            assert!(kept.record(APP, Origin::Fresh, outcome, at(t0, 100), 2000));
-            assert!(kept.preference(APP).is_none());
+            let before = kept.preferences().to_vec();
+            assert!(!kept.record(APP, Origin::Fresh, outcome.clone(), at(t0, 100), 2000));
+            assert_eq!(kept.preferences(), before, "{outcome:?}");
         }
-        // Nothing to erase: no change reported.
-        let mut empty = Kept::default();
-        assert!(!empty.record(APP, Origin::Fresh, Outcome::Granted(None), t0, 1));
+        // A tick still writes, and moves the preference to what was chosen.
+        let mut kept = kept_after_choice(Persist::Always, t0);
+        let other = Outcome::Granted(Some((
+            Grant {
+                target: monitor_target("HDMI-A-1"),
+                ..monitor_grant()
+            },
+            Persist::Always,
+        )));
+        assert!(kept.record(APP, Origin::Fresh, other, at(t0, 100), 2000));
+        assert_eq!(
+            kept.preference(APP).unwrap().target,
+            monitor_target("HDMI-A-1")
+        );
+    }
+
+    #[test]
+    fn only_an_explicit_no_or_a_revoke_erases_a_preference() {
+        let t0 = Instant::now();
+        // An explicit no erases, whatever the backend said and whether or not
+        // it gave restore data.
+        for outcome in [
+            Outcome::Granted(Some((monitor_grant(), Persist::Always))),
+            Outcome::Granted(Some((monitor_grant(), Persist::Session))),
+            Outcome::Granted(Some((monitor_grant(), Persist::Never))),
+            Outcome::Granted(None),
+        ] {
+            let mut kept = kept_after_choice(Persist::Always, t0);
+            assert!(kept.record(APP, Origin::Answered(false), outcome.clone(), at(t0, 100), 2000));
+            assert!(kept.preference(APP).is_none(), "{outcome:?}");
+            // Nothing to erase any more: no change reported.
+            assert!(!kept.record(APP, Origin::Answered(false), outcome, at(t0, 200), 3000));
+        }
+        let mut kept = kept_after_choice(Persist::Always, t0);
+        assert!(kept.revoke(APP));
+        assert!(kept.preference(APP).is_none());
     }
 
     // -- an explicit answer from a picker of ours --
