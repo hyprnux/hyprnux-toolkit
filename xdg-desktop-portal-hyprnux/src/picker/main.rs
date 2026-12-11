@@ -126,7 +126,7 @@ fn main() -> ExitCode {
     let Some(socket) = shell::socket_path() else {
         return hand_over("no runtime folder to find the shell's socket in");
     };
-    let mut shell = match shell::connect(&socket) {
+    let mut shell = match shell::connect(&socket, timeouts.write) {
         Ok(shell) => shell,
         Err(why) => return hand_over(&why),
     };

@@ -36,7 +36,7 @@ pub struct Timeouts {
     pub ack: Duration,
     /// From `shown` to the person's choice.
     pub choice: Duration,
-    /// Handing a line to the shell.
+    /// Connecting to the shell, and handing it a line.
     pub write: Duration,
 }
 

@@ -19,6 +19,8 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::exe_path::running_path;
@@ -124,10 +126,34 @@ pub enum Line {
     TimedOut,
 }
 
-/// Connects to the shell's socket at `path` and checks who made it. The error
-/// says why the shell is not to be used (it names no app and no window).
-pub fn connect(path: &Path) -> Result<Shell, String> {
-    let stream = UnixStream::connect(path).map_err(|e| {
+/// `UnixStream::connect` that gives up after `within`. A connect to a socket
+/// whose queue of waiting connections is full waits for room in it, so with a
+/// shell that is frozen the plain call never returns, and xdph waits for the
+/// launcher. The call runs on a thread of its own and is dropped when the
+/// time is up (the launcher then runs the original picker, which replaces
+/// the process and with it the thread).
+fn connect_within(path: &Path, within: Duration) -> io::Result<UnixStream> {
+    let (sender, receiver) = mpsc::channel();
+    let path = path.to_path_buf();
+    thread::Builder::new().spawn(move || {
+        let _ = sender.send(UnixStream::connect(path));
+    })?;
+    match receiver.recv_timeout(within) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in time"))
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other(
+            "the connecting thread ended without a result",
+        )),
+    }
+}
+
+/// Connects to the shell's socket at `path`, waiting `within` at most, and
+/// checks who made it. The error says why the shell is not to be used (it
+/// names no app and no window).
+pub fn connect(path: &Path, within: Duration) -> Result<Shell, String> {
+    let stream = connect_within(path, within).map_err(|e| {
         format!(
             "cannot connect to the shell's socket {}: {e}",
             path.display()
@@ -208,9 +234,10 @@ mod tests {
     use hyprnux_appearance::testing::ScratchDir;
     use std::ffi::OsString;
     use std::os::unix::net::UnixListener;
-    use std::thread;
 
     const ME: u32 = 1000;
+    /// Long enough for a connect that works.
+    const WITHIN: Duration = Duration::from_secs(5);
 
     #[test]
     fn only_the_shell_of_the_same_user_holds_the_socket() {
@@ -308,13 +335,45 @@ mod tests {
         let path = scratch.path().join("s.sock");
         let listener = UnixListener::bind(&path).unwrap();
         // This test program made it, and it is not quickshell.
-        let error = connect(&path).err().expect("refused");
+        let error = connect(&path, WITHIN).err().expect("refused");
         assert!(error.contains("not the shell"), "{error}");
         // No socket at all, and a socket nobody listens on.
         let missing = scratch.path().join("missing.sock");
-        assert!(connect(&missing).is_err());
+        assert!(connect(&missing, WITHIN).is_err());
         drop(listener);
-        assert!(connect(&path).is_err());
+        assert!(connect(&path, WITHIN).is_err());
+    }
+
+    #[test]
+    fn a_shell_whose_queue_is_full_is_given_up_on_in_time() {
+        let scratch = ScratchDir::new("pk-shell-full");
+        let path = scratch.path().join("s.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        // A queue that holds one waiting connection (the standard library
+        // asks for a longer one), and a shell that never accepts: the first
+        // connection fills it, the next one waits for room.
+        // SAFETY: the descriptor is the listener's, open for the whole call.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _waiting = UnixStream::connect(&path).unwrap();
+        let started = Instant::now();
+        let error = connect(&path, Duration::from_millis(200))
+            .err()
+            .expect("given up on");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(error.contains("no answer in time"), "{error}");
+        drop(listener);
+    }
+
+    #[test]
+    fn a_connection_that_is_quick_is_not_cut() {
+        let scratch = ScratchDir::new("pk-shell-quick");
+        let path = scratch.path().join("s.sock");
+        let _listener = UnixListener::bind(&path).unwrap();
+        // It is connected and then refused for who made it, not for time.
+        let error = connect(&path, Duration::from_secs(5))
+            .err()
+            .expect("refused");
+        assert!(error.contains("not the shell"), "{error}");
     }
 
     /// A pair of connected sockets: a shell on one end, as `Shell` reads the
