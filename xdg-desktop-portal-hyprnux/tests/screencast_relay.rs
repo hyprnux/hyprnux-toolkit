@@ -3929,3 +3929,194 @@ fn pk18_the_shell_is_told_the_region_or_the_workspace_the_user_chose_last_time()
         f.start_call(n + 1, APP).unwrap();
     }
 }
+
+// ---- the `types` an app did not give, or gave as 0
+
+/// The options of a `SelectSources` that says `types` (`None`: says nothing
+/// about it).
+fn types_option(said: Option<u32>) -> Vec<(&'static str, Value<'static>)> {
+    said.map(|types| ("types", Value::from(types)))
+        .into_iter()
+        .collect()
+}
+
+/// One run of the launcher for a request of its own app, with a shell that
+/// chooses `chosen`: what the shell was sent, and what the launcher did. The
+/// relay's request is let go the way the choice left it: an answered one goes
+/// on to its `Start`, one the launcher refused still has its answer open.
+fn launcher_run(f: &Fixture, n: u32, said: Option<u32>, chosen: &'static str) -> (Json, Ran) {
+    // An app of its own each time: the same app asking the same question
+    // within five seconds would be answered from memory, with no picker.
+    let app = format!("org.example.Matrix{n}");
+    let (selecting, id) = f.select_held(n, &app, &types_option(said));
+    let shell = f.serve_shell(move |conn| {
+        let request = conn.request();
+        conn.shown();
+        conn.chose(chosen, false);
+        request
+    });
+    let ran = f.run_picker(&Run::new());
+    let request = shell.join().unwrap().unwrap();
+    if ran.stdout.is_empty() {
+        f.answer(&id, true).unwrap();
+        f.release_select(selecting);
+    } else {
+        f.release_select(selecting);
+        f.start_call(n, &app).unwrap();
+    }
+    (request, ran)
+}
+
+#[test]
+fn pk19_without_the_relay_every_kind_is_allowed_and_the_shell_is_sent_a_zero() {
+    let mut f = Fixture::start("pk19");
+    f.relay = None;
+    f.wait_for("the relay to leave the bus", || {
+        (!f.name_has_owner(RELAY)).then_some(())
+    });
+    // The launcher does not know what the app asked for: like xdph's own
+    // picker, it takes any choice that is on the lists.
+    for (chosen, line) in [
+        ("screen:DP-2", "[SELECTION]/screen:DP-2\n"),
+        ("window:42", "[SELECTION]/window:42\n"),
+        (
+            "region:DP-2@0,0,100,100",
+            "[SELECTION]/region:DP-2@0,0,100,100\n",
+        ),
+        ("workspace:11", "[SELECTION]/workspace-id:11\n"),
+    ] {
+        let shell = f.serve_shell(move |conn| {
+            let request = conn.request();
+            conn.shown();
+            conn.chose(chosen, false);
+            request
+        });
+        let ran = f.run_picker(&Run::new());
+        assert_eq!(ran.stdout, line, "{chosen}: {}", ran.stderr);
+        assert_eq!(ran.code, Some(0), "{chosen}");
+        let request = shell.join().unwrap().unwrap();
+        assert_eq!(request["types"], json!(0), "{chosen}");
+        assert_eq!(request["relay"], json!(false), "{chosen}");
+    }
+}
+
+#[test]
+fn pk20_with_the_relay_no_types_and_a_zero_both_read_as_monitors() {
+    let f = Fixture::start("pk20");
+    f.grant(4242, Remember::No);
+    // What the app said about `types`, the mask the shell is sent, and
+    // whether a screen, a window, a region and a workspace may be chosen. An
+    // app that says nothing asks for the default, monitors; a 0 is no mask and
+    // reads the same.
+    let cases: [(Option<u32>, u32, [bool; 4]); 6] = [
+        (None, 1, [true, false, true, true]),
+        (Some(0), 1, [true, false, true, true]),
+        (Some(1), 1, [true, false, true, true]),
+        (Some(2), 2, [false, true, false, false]),
+        (Some(3), 3, [true, true, true, true]),
+        (Some(4), 4, [false, false, true, true]),
+    ];
+    let targets = [
+        ("screen:DP-2", "[SELECTION]r/screen:DP-2\n"),
+        ("window:42", "[SELECTION]r/window:42\n"),
+        (
+            "region:DP-2@0,0,100,100",
+            "[SELECTION]r/region:DP-2@0,0,100,100\n",
+        ),
+        ("workspace:11", "[SELECTION]r/workspace-id:11\n"),
+    ];
+    let mut n = 0;
+    for (said, sent, allowed) in cases {
+        for ((chosen, line), allowed) in targets.into_iter().zip(allowed) {
+            n += 1;
+            let what = format!("types {said:?}, {chosen}");
+            let (request, ran) = launcher_run(&f, n, said, chosen);
+            assert_eq!(request["types"], json!(sent), "{what}");
+            let (stdout, code) = if allowed { (line, 0) } else { ("", 1) };
+            assert_eq!(
+                (ran.stdout.as_str(), ran.code),
+                (stdout, Some(code)),
+                "{what}: {}",
+                ran.stderr
+            );
+        }
+    }
+}
+
+#[test]
+fn sr40_a_request_with_no_types_lists_monitors_and_a_zero_or_unknown_mask_lists_none() {
+    let f = Fixture::start("sr40");
+    // The `types` the app said and what the relay lists for its request.
+    for (n, said, listed) in [
+        (1, None, 1),
+        (2, Some(0), 0),
+        (3, Some(1), 1),
+        (4, Some(2), 2),
+        (5, Some(3), 3),
+        (6, Some(4), 4),
+        (7, Some(8), 0),
+        (8, Some(9), 0),
+    ] {
+        // An app of its own each time: no answer from memory, no picker skipped.
+        let app = format!("org.example.Rows{n}");
+        let (selecting, id) = f.select_held(n, &app, &types_option(said));
+        let row = f
+            .pending()
+            .into_iter()
+            .find(|r| r.9 == id)
+            .expect("the request is listed");
+        assert_eq!((row.10, row.11), (listed, 0), "types {said:?}");
+        f.release_select(selecting);
+        f.start_call(n, &app).unwrap();
+    }
+}
+
+#[test]
+fn sr41_a_choice_for_a_question_with_no_types_is_kept_like_one_for_monitors() {
+    let f = Fixture::start("sr41");
+    // The `types` the app said, whether a monitor the backend gave is kept
+    // for it, and whether a region or a workspace (a virtual source) is. A 0
+    // is no mask: nothing fits it, so nothing is kept.
+    let cases: [(Option<u32>, bool, bool); 6] = [
+        (None, true, true),
+        (Some(0), false, false),
+        (Some(1), true, true),
+        (Some(2), false, false),
+        (Some(3), true, true),
+        (Some(4), false, true),
+    ];
+    let mut n = 0;
+    for (payload, name) in [
+        (Payload::Monitor, "Monitor"),
+        (Payload::Region, "Region"),
+        (Payload::Workspace, "Workspace"),
+    ] {
+        match payload {
+            Payload::Monitor => f.grant(7, Remember::Permanent),
+            _ => f.grant_virtual(7, Remember::Permanent, payload),
+        }
+        let mut expected = Vec::new();
+        for (i, (said, monitor_kept, virtual_kept)) in cases.into_iter().enumerate() {
+            n += 1;
+            let app = format!("org.example.{name}{i}");
+            f.share(n, &app, &types_option(said)).unwrap();
+            let kept = if payload == Payload::Monitor {
+                monitor_kept
+            } else {
+                virtual_kept
+            };
+            if kept {
+                expected.push(app);
+            }
+        }
+        let mut kept: Vec<String> = f
+            .remembered()
+            .into_iter()
+            .map(|r| r.0)
+            .filter(|app| app.starts_with(&format!("org.example.{name}")))
+            .collect();
+        kept.sort();
+        expected.sort();
+        assert_eq!(kept, expected, "{name}");
+    }
+}
