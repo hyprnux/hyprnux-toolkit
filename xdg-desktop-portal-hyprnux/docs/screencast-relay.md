@@ -325,10 +325,16 @@ relay hands xdph a single `SelectSources` at a time:
 - a request that arrives while another is with xdph is listed with phase 2 and
   waits for the one before it to end. The wait is a future woken by the end of
   the previous request; nothing is timed;
-- a request that ends, is closed while it waits, or whose frontend goes away
-  gives its turn on, so an abandoned request never holds the others up. One
-  closed while it waits is never sent to xdph and is answered as a cancelled
-  request is;
+- a request that ends, is closed before it was sent to xdph, or whose
+  frontend goes away gives its turn on, so an abandoned request never holds
+  the others up. One closed before it was sent, whether it waits or has been
+  given the turn and has not called yet, is never sent to xdph and is
+  answered as a cancelled request is. The relay reads the request again with
+  the turn in hand, just before the call: xdph does not know a request it has
+  not been sent, so a `Close` forwarded to it would be lost and the call
+  would still go out. A `Close` after the call has gone out is forwarded to
+  xdph, and a request closed that way keeps the turn until xdph answers, so
+  the next one is not asked beside it;
 - a queued request cannot be answered (`org.freedesktop.DBus.Error.Failed`,
   `this request is not being asked yet`): no picker is up for it;
 - a request path that is already listed is refused
@@ -953,10 +959,19 @@ through xdph's `PATH` instead).
   it takes the lines `region:<screen>@x,y,w,h` and `workspace-id:<id>`, are read
   from its v1.5.0 sources and not observed. Nor is how a real shell draws and
   answers for them.
-- The queue where a `Close` reaches a request just as its turn is granted, and
-  the no-auto-start flag on the launcher's two calls to the relay (a relay that
-  is simply absent is tested, a relay that exits between the check and a call
-  is not).
+- The queue where a `Close` reaches a request just as its turn is granted:
+  the unit tests place it at each point of the request's state (before the
+  turn, with the turn and before the call, after the call), but no test over
+  the bus can put a message between the turn and the call, which takes
+  microseconds and has no hook. A `Close` that comes after the request is
+  marked as sent and before its call is written is forwarded, and on the bus
+  it could in theory reach xdph before that call: xdph would then not know it,
+  and could keep a picker up for a request the app closed. No other request's
+  row is touched by that, since the closed one keeps the turn until xdph
+  answers.
+- The no-auto-start flag on the launcher's two calls to the relay (a relay
+  that is simply absent is tested, a relay that exits between the check and a
+  call is not).
 - The launcher under a real xdph: that xdph runs it through the link and waits
   for it, that it accepts the line, that `/proc/<pid>/exe` of a program started
   through a link is the link's target, and the shell's side of the socket (the

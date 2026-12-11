@@ -259,8 +259,14 @@ struct Pending {
     /// same, since the turn is what keeps a second `SelectSources` from
     /// reaching the backend while another is there.
     listed: bool,
-    /// The app (or the frontend for it) closed the request while it waited
-    /// for its turn: it is never handed to the backend.
+    /// The `SelectSources` was handed to the backend (see
+    /// [`Shared::mark_sent`]): from then on the backend knows the request,
+    /// and a `Close` is for it. Never set for a `Start`.
+    sent: bool,
+    /// The app (or the frontend for it) closed the request before its
+    /// `SelectSources` was handed to the backend, while it waited for its
+    /// turn or had it and had not called yet: it is never handed to the
+    /// backend.
     cancelled: bool,
 }
 
@@ -693,15 +699,20 @@ impl Shared {
         Ok(())
     }
 
-    /// The request at `handle` was closed while it waited for its turn: it is
-    /// never handed to the backend, and is woken to say so. Returns whether it
-    /// was waiting; nothing happens for a request that has its turn (the
-    /// backend is told to close it) or that is not waiting for one.
-    fn cancel_queued(&self, handle: &str) -> bool {
+    /// The request at `handle` was closed before its `SelectSources` was
+    /// handed to the backend: while it waits for its turn, or after it has
+    /// been given the turn and before it calls. The backend does not know
+    /// such a request, so a `Close` sent to it would be lost, and the call
+    /// would still go out. It is never handed to the backend: it is woken (if
+    /// it waits) to say so, and the turn it may hold goes on when it leaves
+    /// the list. Returns whether it was cancelled here; nothing happens for a
+    /// request that was handed to the backend (the backend is told to close
+    /// it), for a `Start` or for one that is not listed.
+    fn cancel_unsent(&self, handle: &str) -> bool {
         let woken = {
             let mut state = self.state();
             match state.pending.get_mut(handle) {
-                Some(p) if p.phase == Phase::Queued => p.cancelled = true,
+                Some(p) if p.phase != Phase::Start && !p.sent => p.cancelled = true,
                 _ => return false,
             }
             state.wakers.remove(handle)
@@ -710,6 +721,22 @@ impl Shared {
             waker.wake();
         }
         true
+    }
+
+    /// The request at `handle` has the turn and is about to call the backend:
+    /// reads it again, since a `Close` may have come between the moment it
+    /// got the turn and now. Returns whether the call may go out; when it
+    /// does, the request counts as handed to the backend from this moment, so
+    /// that a `Close` after it is forwarded and one before it is not lost. The
+    /// caller makes the call with nothing awaited in between.
+    fn mark_sent(&self, handle: &str) -> bool {
+        match self.state().pending.get_mut(handle) {
+            Some(p) if !p.cancelled => {
+                p.sent = true;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Note that the `Start` at `handle`, of the session at `session_path`, is
@@ -761,6 +788,7 @@ impl Shared {
                 types,
                 phase,
                 listed,
+                sent: false,
                 cancelled: false,
             },
         );
@@ -1237,11 +1265,16 @@ impl ScreenCastRelay {
                 // One `SelectSources` is with the backend at a time: this one
                 // waits here for the ones before it. The request object is
                 // exported already, so a `Close` reaches it while it waits.
+                // With the turn in hand it is read again before the call: a
+                // `Close` that came after it got the turn is not lost, since
+                // the backend does not know the request yet and the call must
+                // not go out. Nothing is awaited between that and the call.
                 let has_turn = Turn {
                     shared: &self.shared,
                     handle: handle.as_str(),
                 }
-                .await;
+                .await
+                    && self.shared.mark_sent(handle.as_str());
                 let answer = if has_turn {
                     without_token(reply_of(
                         connection
@@ -1255,8 +1288,9 @@ impl ScreenCastRelay {
                             .await,
                     ))
                 } else {
-                    // Closed (or its frontend gone) before its turn: the backend
-                    // never saw it, and it is answered as a cancelled one is.
+                    // Closed (or its frontend gone) before it was sent: the
+                    // backend never saw it, and it is answered as a cancelled
+                    // one is. Its turn, if it had it, goes on with the guard.
                     Ok((1, HashMap::new()))
                 };
                 unexport_request(connection, handle.as_str()).await;
@@ -1346,9 +1380,10 @@ impl RequestObj {
         if sender_of(&header)? != self.owner {
             return Err(RelayError::access_denied("not your request"));
         }
-        // A request still waiting for its turn is not with the backend yet:
-        // it is cancelled here, and the backend has nothing to close.
-        if self.shared.cancel_queued(&self.handle) {
+        // A request that was not handed to the backend yet (it waits for its
+        // turn, or has it and has not called) is cancelled here: the backend
+        // does not know it, so a `Close` sent there would be lost.
+        if self.shared.cancel_unsent(&self.handle) {
             return Ok(());
         }
         let _ = connection
@@ -1898,7 +1933,7 @@ mod tests {
         assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
         // The second is closed: it is woken to learn it is cancelled, and the
         // first still has the turn.
-        assert!(shared.cancel_queued("/r/2"));
+        assert!(shared.cancel_unsent("/r/2"));
         assert!(second.is_up());
         assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Ready(false));
         assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
@@ -1909,12 +1944,99 @@ mod tests {
         assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Ready(true));
         shared.remove_pending("/r/2");
         assert_eq!(phases(&shared), vec![0]);
-        // Closing a request that has the turn, one that is gone or one that
-        // never was changes nothing here.
-        assert!(!shared.cancel_queued("/r/3"));
-        assert!(!shared.cancel_queued("/r/1"));
-        assert!(!shared.cancel_queued("/r/nothing"));
+        // Closing a request the backend was handed, one that is gone or one
+        // that never was changes nothing here: the first is for the backend.
+        assert!(shared.mark_sent("/r/3"));
+        assert!(!shared.cancel_unsent("/r/3"));
+        assert!(!shared.cancel_unsent("/r/1"));
+        assert!(!shared.cancel_unsent("/r/nothing"));
         assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Ready(true));
+    }
+
+    #[test]
+    fn a_close_after_the_turn_is_taken_and_before_the_call_is_not_lost() {
+        let shared = shared();
+        for i in 1..=3 {
+            enqueue(&shared, i);
+        }
+        let (second, third) = (fresh(), fresh());
+        // The first has the turn and its task has seen it, as it does just
+        // before it calls the backend; the others wait.
+        assert_eq!(poll_turn(&shared, "/r/1", &fresh()), Poll::Ready(true));
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Pending);
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
+        // The frontend closes it right then, before the call went out: the
+        // backend does not know the request, so the close is kept here...
+        assert!(shared.cancel_unsent("/r/1"));
+        // ... and the task, reading the request again with the turn in hand,
+        // finds it cancelled: no call goes out.
+        assert!(!shared.mark_sent("/r/1"));
+        // It still holds the turn until its guard goes, so the second is not
+        // asked in its place, and then the turn goes on in order.
+        assert!(!second.is_up());
+        assert_eq!(phases(&shared), vec![0, 2, 2]);
+        drop(PendingGuard {
+            shared: &shared,
+            handle: "/r/1".to_string(),
+        });
+        assert!(second.is_up());
+        assert!(!third.is_up());
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Ready(true));
+        assert_eq!(phases(&shared), vec![0, 2]);
+    }
+
+    #[test]
+    fn a_close_that_comes_as_the_turn_is_given_is_not_lost() {
+        let shared = shared();
+        for i in 1..=3 {
+            enqueue(&shared, i);
+        }
+        let (second, third) = (fresh(), fresh());
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Pending);
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Pending);
+        // The first ends: the second is promoted and woken, and has not run
+        // yet when the frontend closes it.
+        shared.remove_pending("/r/1");
+        assert!(second.is_up());
+        assert_eq!(phases(&shared), vec![0, 2]);
+        assert!(shared.cancel_unsent("/r/2"));
+        assert_eq!(poll_turn(&shared, "/r/2", &second), Poll::Ready(false));
+        assert!(!shared.mark_sent("/r/2"));
+        // It gives the turn back without calling the backend, and the third,
+        // not the closed one, advances.
+        shared.remove_pending("/r/2");
+        assert!(third.is_up());
+        assert_eq!(poll_turn(&shared, "/r/3", &third), Poll::Ready(true));
+        assert!(shared.mark_sent("/r/3"));
+        assert_eq!(phases(&shared), vec![0]);
+    }
+
+    #[test]
+    fn a_close_after_the_call_went_out_is_for_the_backend() {
+        let shared = shared();
+        enqueue(&shared, 1);
+        assert_eq!(poll_turn(&shared, "/r/1", &fresh()), Poll::Ready(true));
+        assert!(shared.mark_sent("/r/1"));
+        // Handed to the backend: a close is forwarded, not kept here, and
+        // never marks the request cancelled.
+        assert!(!shared.cancel_unsent("/r/1"));
+        assert!(!shared.state().pending["/r/1"].cancelled);
+        // A request that is not listed (gone) can neither be sent nor closed.
+        shared.remove_pending("/r/1");
+        assert!(!shared.mark_sent("/r/1"));
+        assert!(!shared.cancel_unsent("/r/1"));
+    }
+
+    #[test]
+    fn a_close_for_a_start_in_progress_is_for_the_backend() {
+        let shared = shared();
+        open(&shared, "/s/1", "org.example.App1");
+        shared
+            .add_pending_start("/r/1", "org.example.App1", "/s/1")
+            .unwrap();
+        // A `Start` is never held back: the close goes to the backend.
+        assert!(!shared.cancel_unsent("/r/1"));
+        assert!(!shared.state().pending["/r/1"].cancelled);
     }
 
     /// Session `i` of app `i`, and its replayed request `i`, registered.
@@ -1973,7 +2095,7 @@ mod tests {
         // Closed while it waits, a replay is cancelled like any other and
         // the turn is not held up.
         enqueue_replay(&shared, 3);
-        assert!(shared.cancel_queued("/r/3"));
+        assert!(shared.cancel_unsent("/r/3"));
         shared.remove_pending("/r/1");
         assert_eq!(phases(&shared), vec![0]);
         assert_eq!(poll_turn(&shared, "/r/3", &fresh()), Poll::Ready(false));
