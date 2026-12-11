@@ -299,8 +299,9 @@ mod tests {
     /// Two windows, as xdph writes them (the last field is the mapping).
     const WINDOWS: &str = "3735928559[HC>]firefox[HT>]Mozilla Firefox[HE>]94123456789[HA>]42[HC>]kitty[HT>]~/src[HE>]0[HA>]";
     /// Three workspaces, as xdph writes them: on one screen, on two, on none.
+    /// The screens of one workspace follow each other with no separator.
     const WORKSPACES: &str = "1[HN>]1:1[HM>]1:4:DP-2[HE>]\
-                              7[HN>]3:web[HM>]2:4:DP-2:8:HDMI-A-1[HE>]\
+                              7[HN>]3:web[HM>]2:4:DP-28:HDMI-A-1[HE>]\
                               9[HN>]5:\u{e9}t\u{e9}[HM>]0:[HE>]";
 
     fn names(raw: &str) -> Vec<String> {

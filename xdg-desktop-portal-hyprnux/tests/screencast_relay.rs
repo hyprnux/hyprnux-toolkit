@@ -71,7 +71,7 @@ const OUTPUT_LIST: &str = "4:DP-2:0:0:2560:1440;8:HDMI-A-1:2560:0:1920:1080;";
 const WINDOW_LIST: &str =
     "42[HC>]kitty[HT>]~/src[HE>]0[HA>]7[HC>]firefox[HT>]Mozilla Firefox[HE>]0[HA>]";
 const WORKSPACE_LIST: &str =
-    "3[HN>]3:web[HM>]1:4:DP-2[HE>]11[HN>]4:chat[HM>]2:4:DP-2:8:HDMI-A-1[HE>]";
+    "3[HN>]3:web[HM>]1:4:DP-2[HE>]11[HN>]4:chat[HM>]2:4:DP-28:HDMI-A-1[HE>]";
 const WORKSPACE_LIST_ENV: &str = "XDPH_WORKSPACE_SHARING_LIST_V3";
 /// What the stand-in for xdph's own picker (`/bin/sh -c <this> ...`) prints:
 /// its first two arguments and a variable of the environment, as a selection
@@ -3336,12 +3336,12 @@ fn pk13_a_request_that_comes_while_another_is_asked_waits_and_is_never_taken_for
     });
     let ran = f.run_picker(&Run::new());
     assert_eq!(ran.stdout, "[SELECTION]r/screen:DP-2\n", "{}", ran.stderr);
-    let request = shell.join().unwrap().unwrap();
+    let streamer_card = shell.join().unwrap().unwrap();
     assert_eq!(
-        request["app"],
+        streamer_card["app"],
         json!({"name": "Streamer", "icon": "streamer-icon"})
     );
-    assert_eq!(request["remembered"], Json::Null);
+    assert_eq!(streamer_card["remembered"], Json::Null);
     // The answer landed on the streamer's request. The recorder's, which is
     // not being asked, takes none.
     let (name, message) = f.answer(&first_id, false).unwrap_err();
@@ -3380,13 +3380,13 @@ fn pk13_a_request_that_comes_while_another_is_asked_waits_and_is_never_taken_for
         "{}",
         ran.stderr
     );
-    let request = shell.join().unwrap().unwrap();
+    let recorder_card = shell.join().unwrap().unwrap();
     assert_eq!(
-        request["app"],
+        recorder_card["app"],
         json!({"name": "Recorder", "icon": "recorder-icon"})
     );
     assert_eq!(
-        request["remembered"],
+        recorder_card["remembered"],
         json!({"kind": "screen", "id": "DP-2", "windowClass": ""})
     );
     // The recorder's "no" landed on the recorder: its preference is erased
@@ -3758,7 +3758,7 @@ fn sr37_a_workspace_is_kept_by_its_name_and_never_by_an_id() {
             "target_type"
         ]
         .into_iter()
-        .collect(),
+        .collect::<std::collections::BTreeSet<&str>>(),
         "a workspace adds no key: {entries:?}"
     );
     assert_eq!(entries[0]["target_type"], 4);

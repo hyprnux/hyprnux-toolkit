@@ -576,6 +576,9 @@ mod tests {
     fn a_region_without_a_readable_rectangle_is_dropped_with_nothing_else() {
         let mut no_rect = json_region("no.r", json!(null));
         no_rect.as_object_mut().unwrap().remove("target_rect");
+        // A rectangle on a monitor is not a thing.
+        let mut on_a_monitor = json_entry("mon.r");
+        on_a_monitor["target_rect"] = json!([10, 20, 300, 200]);
         let doc = json!({"version": 2, "entries": [
             json_entry("ok.one"),
             json_region("good.r", json!([10, 20, 300, 200])),
@@ -591,12 +594,7 @@ mod tests {
             json_region("zero.r", json!([10, 20, 0, 200])),
             json_region("big.r", json!([10, 20, 3_000_000_000u64, 200])),
             json_region("huge.r", json!([10, 20, u64::MAX, 200])),
-            // A rectangle on a monitor is not a thing.
-            {
-                let mut monitor = json_entry("mon.r");
-                monitor["target_rect"] = json!([10, 20, 300, 200]);
-                monitor
-            },
+            on_a_monitor,
         ]});
         let mut apps: Vec<String> = decode(doc.to_string().as_bytes())
             .into_iter()
